@@ -170,7 +170,7 @@
     let h = `<header class="lt"><div><h1>${title}</h1><p>${sub}</p></div><button type="button" class="help-q" data-act="help" data-sec="today" aria-label="Pomocník">?</button>
       ${isToday ? '' : '<button type="button" class="btn small" data-act="go-today">Späť na dnes</button>'}</header>`;
     h += stripHtml();
-    if (isToday) h += nudgeHtml(d, list) + bannerHtml() + testBannerHtml() + reintroBannerHtml();
+    if (isToday) h += nudgeHtml(d, list) + bannerHtml() + testBannerHtml() + reintroBannerHtml() + blindBannerHtml();
     h += quickCardHtml(d, list);
     if (list.length) {
       h += ribbonHtml(list, d);
@@ -204,7 +204,7 @@
 
   // Čo chýba: hneď po otvorení navrchu obrazovky Dnes
   function missingMeals(d, list) {
-    const food = list.filter(e => e.type === 'food');
+    const food = list.filter(e => e.type === 'food' && !e.blind && !e.blindTest);
     const nowH = d === todayStr() ? (Date.now() - parseDay(d).getTime()) / 3600e3 : 99;
     return MEAL_SLOTS.filter(([, a, b]) => nowH >= b && !food.some(e => {
       const x = (e.ts - parseDay(d).getTime()) / 3600e3;
@@ -276,7 +276,7 @@
     const now = Date.now();
     const at = draft && draft.ts ? draft.ts : now;
     for (const e of entries) {
-      if (e.type !== type || !e.desc) continue;
+      if (e.type !== type || !e.desc || e.blind || e.blindTest) continue;
       const text = e.desc.trim();
       const k = text.toLowerCase();
       const r = m.get(k) || { text, n: 0, last: 0, near: 0 };
@@ -310,7 +310,7 @@
     const n = favs.length + q.length;
     // „Ako včera“: čo bolo zapísané včera v podobnom čase (±2,5 h)
     const yd = dayOf(draft.ts - DAY);
-    const yest = editingId ? null : entries.filter(e => e.type === draft.type && e.desc && dayOf(e.ts) === yd && clockGap(e.ts, draft.ts) <= 150)
+    const yest = editingId ? null : entries.filter(e => e.type === draft.type && e.desc && !e.blind && !e.blindTest && dayOf(e.ts) === yd && clockGap(e.ts, draft.ts) <= 150)
       .sort((a, b) => clockGap(a.ts, draft.ts) - clockGap(b.ts, draft.ts))[0];
     const again = yest && !draft.desc ? `<button type="button" class="chip again" data-q="${esc(yest.desc.trim())}"><span class="tiny">Ako včera</span> ${esc(yest.desc.trim())}</button>` : '';
     const quick = (again ? `<div class="again-row">${again}</div>` : '') + (chipsHtml ? `<details class="quick-dd"${draft.quickOpen ? ' open' : ''}><summary>Naposledy ${isFood ? 'jedené' : 'zapísané'} <span>${n}</span></summary>

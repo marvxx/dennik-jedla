@@ -115,7 +115,7 @@
 
   function openReintroNew(pre) {
     pre = pre || {};
-    if (meta.test) { toast('Najprv ukonči prebiehajúci test.'); return; }
+    if (meta.test || blindRuns()) { toast('Najprv ukonči prebiehajúci test.'); return; }
     riDraft = { tag: pre.tag || null };
     $('#mini-sheet').innerHTML = `<div class="sheet-head"><h2>Opätovné zavedenie</h2><button type="button" class="x" data-act="mini-close" aria-label="Zavrieť">✕</button></div>` +
       grp('Čo zavedieš späť?', '<div class="chips">' + TAGS.map(([v, e, t]) => `<button type="button" class="chip${v === riDraft.tag ? ' on' : ''}" data-rt="${v}">${esc(t)}</button>`).join('') + '</div>' +
@@ -173,7 +173,7 @@
     const note = `<p class="foot">Len pomôcka, nie diagnóza. Čísla ukazujú, čo sa časovo zhoduje, nie čo ťažkosti naozaj spôsobuje. Jedlo ani lieky nevynechávaj bez dohody s lekárom.</p>`;
 
     if (insTab === 'mine') {
-      h += findingsHtml() + reintroHtml() + testHtml();
+      h += blindHtml() + lactoseHtml() + findingsHtml() + reintroHtml() + testHtml();
       h += `<div class="card"><h2>Prehľad pre lekára</h2><p class="small muted" style="margin:0 0 10px">Krátke zhrnutie posledných 30 dní na jednu stranu.</p>
         <button type="button" class="btn small" data-act="report">Otvoriť prehľad</button></div>`;
       h += `<div class="card"><h3>Ako čítať výsledky</h3><p class="small muted" style="margin:0">

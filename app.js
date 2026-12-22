@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.3';
+  const APP_VERSION = '4.4';
 
   // Vzhľad: automaticky podľa telefónu, alebo ručne svetlý/tmavý (pamätá si ho tento prehliadač)
   const THEME_BG = { light: '#edf2f1', dark: '#0d1719' };
@@ -361,7 +361,7 @@
       return deep(d, 0);
     }
     // čo má byť zoznam, čo objekt a čo číslo
-    const SHAPE = { products: isObj, reintro: isObj, test: isObj, customTags: Array.isArray, intol: Array.isArray, favorites: Array.isArray,
+    const SHAPE = { products: isObj, reintro: isObj, test: isObj, blind: isObj, customTags: Array.isArray, intol: Array.isArray, favorites: Array.isArray,
       findings: Array.isArray, recipes: Array.isArray, recurring: Array.isArray, history: Array.isArray, home: Array.isArray,
       fromH: isFinite, toH: isFinite, minN: isFinite };
     function setting(k, v) {
@@ -370,6 +370,8 @@
       if (k === 'customTags') return o.filter(c => isObj(c) && /^c_[\w-]+$/.test(c.id || ''));
       if (k === 'recurring') return o.filter(r => isObj(r) && r.id && has(TYPES, r.type) && r.h != null && r.m != null);
       if (k === 'reintro' && !(Array.isArray(o.doses) && o.doses.length === 3 && o.start != null)) return undefined;
+      if (k === 'blind' && !(Array.isArray(o.plan) && o.plan.length && o.plan.every(x => x === 'b' || x === 'z') && Array.isArray(o.items)
+        && o.items.length <= o.plan.length && o.items.every(x => isObj(x) && x.id && x.ts != null) && (o.ml === 125 || o.ml === 250))) return undefined;
       if (k === 'test' && (o.start == null || num(o.days) === null)) return undefined;
       return o === null ? undefined : o;
     }
@@ -839,7 +841,7 @@
     let h = `<header class="lt"><div><h1>${title}</h1><p>${sub}</p></div><button type="button" class="help-q" data-act="help" data-sec="today" aria-label="Pomocník">?</button>
       ${isToday ? '' : '<button type="button" class="btn small" data-act="go-today">Späť na dnes</button>'}</header>`;
     h += stripHtml();
-    if (isToday) h += nudgeHtml(d, list) + bannerHtml() + testBannerHtml() + reintroBannerHtml();
+    if (isToday) h += nudgeHtml(d, list) + bannerHtml() + testBannerHtml() + reintroBannerHtml() + blindBannerHtml();
     h += quickCardHtml(d, list);
     if (list.length) {
       h += ribbonHtml(list, d);
@@ -873,7 +875,7 @@
 
   // Čo chýba: hneď po otvorení navrchu obrazovky Dnes
   function missingMeals(d, list) {
-    const food = list.filter(e => e.type === 'food');
+    const food = list.filter(e => e.type === 'food' && !e.blind && !e.blindTest);
     const nowH = d === todayStr() ? (Date.now() - parseDay(d).getTime()) / 3600e3 : 99;
     return MEAL_SLOTS.filter(([, a, b]) => nowH >= b && !food.some(e => {
       const x = (e.ts - parseDay(d).getTime()) / 3600e3;
@@ -945,7 +947,7 @@
     const now = Date.now();
     const at = draft && draft.ts ? draft.ts : now;
     for (const e of entries) {
-      if (e.type !== type || !e.desc) continue;
+      if (e.type !== type || !e.desc || e.blind || e.blindTest) continue;
       const text = e.desc.trim();
       const k = text.toLowerCase();
       const r = m.get(k) || { text, n: 0, last: 0, near: 0 };
@@ -979,7 +981,7 @@
     const n = favs.length + q.length;
     // „Ako včera“: čo bolo zapísané včera v podobnom čase (±2,5 h)
     const yd = dayOf(draft.ts - DAY);
-    const yest = editingId ? null : entries.filter(e => e.type === draft.type && e.desc && dayOf(e.ts) === yd && clockGap(e.ts, draft.ts) <= 150)
+    const yest = editingId ? null : entries.filter(e => e.type === draft.type && e.desc && !e.blind && !e.blindTest && dayOf(e.ts) === yd && clockGap(e.ts, draft.ts) <= 150)
       .sort((a, b) => clockGap(a.ts, draft.ts) - clockGap(b.ts, draft.ts))[0];
     const again = yest && !draft.desc ? `<button type="button" class="chip again" data-q="${esc(yest.desc.trim())}"><span class="tiny">Ako včera</span> ${esc(yest.desc.trim())}</button>` : '';
     const quick = (again ? `<div class="again-row">${again}</div>` : '') + (chipsHtml ? `<details class="quick-dd"${draft.quickOpen ? ' open' : ''}><summary>Naposledy ${isFood ? 'jedené' : 'zapísané'} <span>${n}</span></summary>
@@ -1068,7 +1070,7 @@
       };
       const M = new Map();
       for (const e of entries) {
-        if (e.type !== 'food' || !e.desc || isCoffee(e)) continue;
+        if (e.type !== 'food' || !e.desc || e.blind || e.blindTest || isCoffee(e)) continue;
         if (e.ts + toH * 3600e3 > Date.now()) continue;   // ešte sa čaká
         const d = dayOf(e.ts);
         if (strict && !ix.sev[d] && !(days[d] && days[d].noSymptoms)) continue;   // deň bez informácie o ťažkostiach
@@ -1173,7 +1175,7 @@
 
   // 4) Jedlo zapísané len názvom (napr. „segedín“) sa oplatí rozpísať na suroviny
   function recipeAsk(e) {
-    if (e.type !== 'food' || isCoffee(e) || aiOn()) return null;   // s AI sa rozpíše samo
+    if (e.type !== 'food' || e.blind || e.blindTest || isCoffee(e) || aiOn()) return null;   // s AI sa rozpíše samo
     const desc = e.desc.trim(), k = desc.toLowerCase();
     if (/[,+]|\s(s|so|a|aj|na|z|zo|v|vo)\s/i.test(' ' + desc + ' ')) return null;   // už je rozpísané
     if (Analysis.recipeOf(desc).length || (meta.rcAsked || []).includes(k)) return null;
@@ -1388,7 +1390,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
   function aiPending(limit) {
     const cnt = new Map();
     for (const e of entries) {
-      if (e.type !== 'food' || isCoffee(e)) continue;
+      if (e.type !== 'food' || e.blind || e.blindTest || isCoffee(e)) continue;
       const d = String(e.desc || '').trim();
       const k = aiKeyOf(d);
       if (!cnt.has(k)) { if (!aiCandidate(d)) continue; cnt.set(k, { d, n: 0 }); }
@@ -1399,7 +1401,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
 
   // Po uložení jedla: rozpíše ho na pozadí a povie, čo našla
   async function aiAfterSave(e) {
-    if (!aiOn() || e.type !== 'food' || isCoffee(e) || !aiCandidate(e.desc)) return;
+    if (!aiOn() || e.type !== 'food' || e.blind || e.blindTest || isCoffee(e) || !aiCandidate(e.desc)) return;
     const { added, error } = await aiRun([e.desc.trim()]);
     if (added.length) {
       toast(added.map(r => cap(r.name) + ': ' + r.ingredients).join(' · '), { label: 'Upraviť', run: () => openInfo('recipes') });
@@ -1583,6 +1585,11 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const r = Analysis.recipeOf(draft.desc);
     return r.length ? 'Z Mojich jedál: <b>' + esc(r.map(x => x.ing).join(', ')) + '</b>' : '';
   }
+  // odhad laktózy podľa popisu, porcie a množstva
+  function lactoseHint() {
+    const g = Analysis.lactoseOf({ desc: draft.desc, tags: draft.tags, noTags: draft.noTags, tv: 2, place: draft.place, portion: draft.portion, amount: draft.amount });
+    return g >= 0.5 ? `Laktóza: asi <b>${g < 3 ? num1(g) : Math.round(g)} g</b>` : '';
+  }
 
   // Laktáza / enzým má zmysel len pri jedle s mliečnym alebo s mojou intoleranciou
   function enzymeHtml() {
@@ -1598,6 +1605,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     return esc(p.join(', '));
   }
 
+  function refreshLactose() { const l = $('#lac-hint'); if (l) l.innerHTML = lactoseHint(); }
   function refreshFoodExtras() {
     if (draft.type !== 'food') return;
     const tc = $('#tag-chips');
@@ -1610,6 +1618,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     if (rw) rw.innerHTML = riskWarnHtml();
     const rh = $('#rc-hint');
     if (rh) rh.innerHTML = recipeHint();
+    refreshLactose();
     const fb = $('#fav-btn');
     if (fb) { fb.textContent = favBtnText(); fb.classList.toggle('on', isFav(draft.desc)); }
   }
@@ -1749,7 +1758,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       h += `<div id="risk-warn">${riskWarnHtml()}</div>`;
       h += timeField();
       h += grp('Koľko?', chipGroup('portion', PORTION, { cls: 'seg' }) +
-        `<input type="text" id="f-amount" style="margin-top:10px" value="${esc(draft.amount)}" placeholder="presnejšie, napr. pol balenia, 5 ks" enterkeyhint="done">` +
+        `<input type="text" id="f-amount" style="margin-top:10px" value="${esc(draft.amount)}" placeholder="presnejšie, napr. 200 ml, 5 ks" enterkeyhint="done"><p class="tiny" id="lac-hint">${lactoseHint()}</p>` +
         (draft.product && draft.product.quantity ? `<p class="tiny" style="margin:6px 0 0">Celé balenie: ${esc(draft.product.quantity)}</p>` : ''));
       // menej častá časť formulára je zbalená; pri úprave sa otvorí, ak je v nej niečo vyplnené
       const detOpen = draft.detOpen != null ? draft.detOpen
@@ -1835,6 +1844,8 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       amount: (d.amount || '').trim(), product: d.product || null,
       place: d.place, enzyme: !!d.enzyme,
     });
+    if (old && old.blind) e.blind = true;   // nápoj zo slepého testu ostáva neodkrytý aj po úprave
+    if (old && old.blindTest) e.blindTest = true;
     if (type === 'symptom') Object.assign(e, { severity: d.severity, duration: d.duration.trim(), kinds: d.kinds.slice(), location: d.location });
     if (type === 'stool') Object.assign(e, { stool: d.stool });
 
@@ -2437,10 +2448,13 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const wasTest = fDraft.fromTest ? meta.test : null;
     if (fDraft.fromTest) await setMeta('test', null);
     if (fDraft.fromReintro) await setMeta('reintro', null);
+    const nextMl = fDraft.fromBlind ? fDraft.nextMl : 0;
+    if (fDraft.fromBlind) await setMeta('blind', null);
     closeSheet('mini-sheet');
     render();
     // po teste, kde bolo bez toho lepšie, je ďalší krok opätovné zavedenie
     if (wasTest && f.status === 'bad' && !meta.reintro) toast('Zistenie uložené ✓', { label: 'Zaviesť späť', run: () => openReintroNew({ text: wasTest.what, tag: wasTest.tag }) });
+    else if (nextMl) toast('Zistenie uložené ✓', { label: `Skúsiť ${nextMl} ml`, run: () => openBlindNew(nextMl) });
     else toast('Zistenie uložené ✓');
   }
 
@@ -2483,6 +2497,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
   // pre = predvyplnené z podozrivého: { tag } alebo { text }
   function openTestNew(pre) {
     pre = pre || {};
+    if (blindRuns()) { toast('Najprv ukonči slepý test mlieka.'); return; }
     tDraft = { tag: pre.tag || null, days: 14 };
     $('#mini-sheet').innerHTML = `<div class="sheet-head"><h2>Nový test</h2><button type="button" class="x" data-act="mini-close" aria-label="Zavrieť">✕</button></div>` +
       grp('Čo na čas vynecháš?', '<div class="chips">' + TAGS.map(([v, e, t]) => `<button type="button" class="chip${v === tDraft.tag ? ' on' : ''}" data-tt="${v}">${esc(t)}</button>`).join('') + '</div>' +
@@ -2701,7 +2716,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
 
   function openReintroNew(pre) {
     pre = pre || {};
-    if (meta.test) { toast('Najprv ukonči prebiehajúci test.'); return; }
+    if (meta.test || blindRuns()) { toast('Najprv ukonči prebiehajúci test.'); return; }
     riDraft = { tag: pre.tag || null };
     $('#mini-sheet').innerHTML = `<div class="sheet-head"><h2>Opätovné zavedenie</h2><button type="button" class="x" data-act="mini-close" aria-label="Zavrieť">✕</button></div>` +
       grp('Čo zavedieš späť?', '<div class="chips">' + TAGS.map(([v, e, t]) => `<button type="button" class="chip${v === riDraft.tag ? ' on' : ''}" data-rt="${v}">${esc(t)}</button>`).join('') + '</div>' +
@@ -2759,7 +2774,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const note = `<p class="foot">Len pomôcka, nie diagnóza. Čísla ukazujú, čo sa časovo zhoduje, nie čo ťažkosti naozaj spôsobuje. Jedlo ani lieky nevynechávaj bez dohody s lekárom.</p>`;
 
     if (insTab === 'mine') {
-      h += findingsHtml() + reintroHtml() + testHtml();
+      h += blindHtml() + lactoseHtml() + findingsHtml() + reintroHtml() + testHtml();
       h += `<div class="card"><h2>Prehľad pre lekára</h2><p class="small muted" style="margin:0 0 10px">Krátke zhrnutie posledných 30 dní na jednu stranu.</p>
         <button type="button" class="btn small" data-act="report">Otvoriť prehľad</button></div>`;
       h += `<div class="card"><h3>Ako čítať výsledky</h3><p class="small muted" style="margin:0">
@@ -3013,6 +3028,260 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     return `<div class="card meds"><h2>Lieky a doplnky</h2>${rows}
       <p class="tiny" style="margin:10px 0 0">Lieky sa často berú práve pri ťažkostiach, preto „viac“ nemusí znamenať, že škodia. Lieky nevysadzuj bez lekára.</p></div>`;
   }
+  // ---------- Slepý test mlieka ----------
+  // 10 nápojov, vždy ob deň: 5× bežné a 5× bezlaktózové mlieko v poradí, ktoré pozná len pomocník.
+  // Odlíši skutočnú reakciu na laktózu od očakávania. Kým test beží, nápoj je v denníku „skúšobný pohár 3“
+  // (e.blind) a do vyhodnotenia sa neráta. Po odkrytí sa záznamy premenujú na to, čo v nich naozaj bolo.
+  const BL_N = 10, BL_H = 8;   // počet nápojov, koľko hodín po nápoji sa sledujú ťažkosti
+  const BL_TYPE = { b: 'bežné mlieko', z: 'bezlaktózové mlieko' };
+  const BL_GUESS = { b: 'bežné', z: 'bezlaktózové', '?': 'neviem' };
+  const blG = ml => Math.round(ml * 0.048);
+  const num1 = x => String(Math.round(x * 10) / 10).replace('.', ',');
+  let blDraft = null;
+
+  const blindRuns = () => !!(meta.blind && !meta.blind.ended);
+
+  function blindInfo() {
+    const t = meta.blind;
+    if (!t) return null;
+    const items = t.items.map((x, i) => {
+      const e = entries.find(y => y.id === x.id), ts = e ? e.ts : x.ts;
+      const sym = entries.filter(y => y.type === 'symptom' && y.ts >= ts && y.ts <= ts + BL_H * 3600e3);
+      return { i, ts, guess: x.guess || null, done: !!x.done, type: t.plan[i], n: sym.length,
+        sev: sym.length ? Math.max(...sym.map(y => y.severity || 3)) : 0 };
+    });
+    const last = items[items.length - 1] || null;
+    const closed = items.filter(x => x.done);
+    // ďalší nápoj najskôr obdeň, nech sa reakcie neprekrývajú
+    const nextDay = last ? dateStr(parseDay(dayOf(last.ts)).getTime() + 2 * DAY + 12 * 3600e3) : todayStr();
+    return { t, items, last, closed, total: t.plan.length, open: last && !last.done ? last : null,
+      waiting: last && !last.done && Date.now() - last.ts < BL_H * 3600e3,
+      complete: closed.length === t.plan.length, canDrink: (!last || last.done) && items.length < t.plan.length && todayStr() >= nextDay,
+      nextDay, strong: closed.some(x => x.sev >= 8) };
+  }
+
+  const blGuessBtns = k => ['b', 'z', '?'].map(g => `<button type="button" class="btn small${k === g ? ' primary' : ''}" data-act="bl-guess" data-v="${g}">${BL_GUESS[g]}</button>`).join('');
+
+  function blindBannerHtml() {
+    const i = blindInfo();
+    if (!i || i.t.ended) return '';
+    const box = (title, text, btns) => `<div class="banner nudge blind"><div><b>${title}</b>${text}</div>${btns ? `<div class="nudge-btns">${btns}</div>` : ''}</div>`;
+    if (i.complete) return box('Slepý test je na konci', 'Všetky nápoje sú za tebou. Teraz sa dá odkryť, čo v nich bolo.', '<button type="button" class="btn small primary" data-act="bl-reveal">Odkryť výsledok</button>');
+    const o = i.open;
+    if (o && !o.guess) return box(`Slepý test · nápoj ${o.i + 1} z ${i.total}`, 'Čo to podľa chuti bolo? Odpovedz hneď, ešte pred prípadnými ťažkosťami.', blGuessBtns(null));
+    if (o && i.waiting) return box(`Slepý test · nápoj ${o.i + 1} z ${i.total}`, `Vypitý o ${fmtTime(o.ts)}. Ak do ${BL_H} hodín prídu ťažkosti, zapíš ich hneď nižšie.`);
+    if (o) {
+      return o.n
+        ? box(`Ako bolo po nápoji ${o.i + 1}?`, `Zapísané ťažkosti: ${o.n}×, najviac ${esc(o.sev)}/10.`, '<button type="button" class="btn small primary" data-act="bl-done">Sedí</button><button type="button" class="btn small" data-act="bl-sym">Pridať ďalšie</button>')
+        : box(`Ako bolo po nápoji ${o.i + 1}?`, `Do ${BL_H} hodín po ňom nie sú zapísané žiadne ťažkosti.`, '<button type="button" class="btn small primary" data-act="bl-done">Bolo dobre</button><button type="button" class="btn small" data-act="bl-sym">Zapísať ťažkosti</button>');
+    }
+    if (i.strong) return box('Slepý test: silná reakcia', 'Po jednom z nápojov prišli silné ťažkosti. Ďalší radšej nepi a test ukonči.', '<button type="button" class="btn small primary" data-act="bl-reveal">Ukončiť a odkryť</button>');
+    if (i.canDrink) return box(`Slepý test · nápoj ${i.items.length + 1} z ${i.total}`, 'Popros pomocníka o pohár a vypi ho naraz. Ak ti dnes nie je dobre, odlož ho na iný deň.', '<button type="button" class="btn small primary" data-act="bl-drink">Vypila som</button>');
+    return '';
+  }
+
+  function blindHtml() {
+    const i = blindInfo();
+    if (!i) {
+      return `<div class="card"><h2>Slepý test mlieka</h2><p class="small muted" style="margin:0 0 10px">Vadí ti naozaj laktóza, alebo skôr očakávanie? Pomocník ti pripraví ${BL_N} pohárov,
+        polovicu z bežného a polovicu z bezlaktózového mlieka. Ty nevieš, ktorý je ktorý. Trvá asi 3 týždne.
+        Ak ti je po mlieku zle vždy, test nepotrebuješ.</p>
+        <button type="button" class="btn small" data-act="bl-new">Pripraviť slepý test</button></div>`;
+    }
+    if (i.t.ended) return blindResultHtml(i);
+    const dots = i.t.plan.map((_, k) => `<i class="${k < i.closed.length ? 'on' : k < i.items.length ? 'now' : ''}"></i>`).join('');
+    const status = i.complete ? 'Všetky nápoje sú hotové.' : i.open ? `Nápoj ${i.open.i + 1} je vypitý, sleduje sa ${BL_H} hodín.`
+      : i.canDrink ? 'Ďalší nápoj môžeš mať dnes.' : `Ďalší nápoj najskôr: ${fmtDayHead(i.nextDay).toLowerCase()}.`;
+    return `<div class="card"><h2>Slepý test mlieka</h2><div class="bl-dots" aria-hidden="true">${dots}</div>
+      <p class="small" style="margin:8px 0">Hotové <b>${i.closed.length} z ${i.total}</b> · ${i.t.ml} ml (asi ${blG(i.t.ml)} g laktózy)</p>
+      <p class="small muted" style="margin:0 0 12px">${status} Výsledok uvidíš až na konci, aby ťa neovplyvnil.</p>
+      <div class="stack">${i.complete ? '<button type="button" class="btn small primary" data-act="bl-reveal">Odkryť výsledok</button>' : ''}
+        <button type="button" class="btn small" data-act="bl-gate">Plán pre pomocníka</button>
+        ${i.complete ? '' : '<button type="button" class="btn small ghost" data-act="bl-stop">Ukončiť predčasne</button>'}</div></div>`;
+  }
+
+  // veta výsledku + čo ďalej
+  function blindVerdict(r, ml) {
+    const g = blG(ml), dose = `${ml} ml bežného mlieka (asi ${g} g laktózy)`;
+    const V = {
+      reacts: ['bad', 'Laktóza ti v tejto dávke naozaj vadí', `Po ${dose} boli ťažkosti výrazne horšie ako po bezlaktózovom.`,
+        ml > 125 ? 'Ďalší krok: rovnaký test so 125 ml ukáže, či znesieš aspoň menšie množstvo.' : 'Vadí už malé množstvo. Porozprávaj sa s lekárom, ako jesť ďalej.'],
+      maybe: ['sus', 'Skôr vadí, ale istota to nie je', `Po ${dose} bolo horšie, no taký rozdiel môže vyjsť aj náhodou.`, 'Ďalší krok: test zopakuj. Ak vyjde rovnako, je to už presvedčivé.'],
+      fine: ['ok', 'Túto dávku zrejme znášaš', `Po ${dose} ani po bezlaktózovom mlieku takmer neboli ťažkosti.`,
+        ml < 250 ? 'Ďalší krok: skús test s 250 ml. Zistíš, či znesieš aj viac.' : 'Väčšina citlivých ľudí znesie naraz asi 12 g laktózy. Viac naraz ale môže vadiť.'],
+      both: ['sus', 'Ťažkosti prišli po oboch mliekach', 'Laktóza preto zrejme nie je hlavná príčina.', 'Vadiť môže mliečna bielkovina, niečo iné v ten deň, alebo aj samotné očakávanie. Ukáž výsledok lekárovi.'],
+      unclear: ['sus', 'Výsledok nie je jasný', 'Rozdiel medzi mliekami je príliš malý na záver.', 'Ďalší krok: test zopakuj v pokojnejšom období.'],
+      few: ['sus', 'Málo nápojov na záver', 'Treba aspoň tri nápoje z každého mlieka.', 'Test môžeš kedykoľvek začať znova.'],
+    };
+    const [status, title, text, next] = V[r.verdict];
+    return { status, title, text, next };
+  }
+
+  function blindResultHtml(i) {
+    const r = Analysis.blindResult(i.closed), v = blindVerdict(r, i.t.ml);
+    const row = (l, x) => `<div class="ri-row"><span>${l}</span><span class="ev-o ${x.hit > 1 ? 'hit' : x.hit ? 'wait' : 'ok'}">ťažkosti ${x.hit} z ${x.n} · priemer ${num1(x.avg)}/10</span></div>`;
+    const eye = r.guessed ? `Podľa chuti si správne uhádla ${r.right} z ${r.guessed}.${r.seen ? ' To je veľa, takže si väčšinou vedela, čo piješ, a výsledok treba brať s rezervou.' : ' Test bol teda naozaj slepý.'}` : '';
+    const again = r.verdict === 'reacts' && i.t.ml > 125 ? 125 : r.verdict === 'fine' && i.t.ml < 250 ? 250 : 0;
+    return `<div class="card bl-res"><p class="tiny" style="margin:0">Slepý test mlieka · ${i.t.ml} ml · výsledok</p><h2>${v.title}</h2>
+      <p class="small" style="margin:0 0 8px">${v.text}${r.verdict === 'reacts' && !r.seen ? ' A to si nevedela, čo piješ.' : ''}</p>${row('Bežné', r.b)}${row('Bezlaktózové', r.z)}
+      ${eye ? `<p class="small muted" style="margin:10px 0 0">${eye}</p>` : ''}
+      <p class="small" style="margin:10px 0 0"><b>${v.next}</b></p>
+      <details class="bl-list"><summary>Všetky nápoje</summary>${i.closed.map(x => `<div class="ri-row"><span>${x.i + 1}. ${BL_TYPE[x.type]}<br><span class="tiny">tipovala si: ${BL_GUESS[x.guess] || '–'}</span></span>
+        <span class="ev-o ${x.sev >= 3 ? 'hit' : x.sev ? 'wait' : 'ok'}">${x.sev ? esc(x.sev) + '/10' : 'dobre'}</span></div>`).join('')}</details>
+      <p class="tiny" style="margin:10px 0 0">Ťažkosti = sila 3 a viac do ${BL_H} hodín po nápoji. Je to domáci test, nie diagnóza.</p>
+      <div class="stack" style="margin-top:12px"><button type="button" class="btn small primary" data-act="bl-save"${again ? ` data-ml="${again}"` : ''}>Uložiť medzi zistenia</button></div></div>`;
+  }
+
+  // Koľko laktózy znáša podľa bežných jedál z denníka
+  function lactoseHtml() {
+    const s = memo('lact', () => Analysis.lactoseStats(entries, days, {}));
+    const withL = s.bands.slice(1).reduce((a, b) => a + b.n, 0);
+    if (!withL && !riskTags().includes('mliecne')) return '';
+    const names = ['bez laktózy', 'do 3 g', '3 až 8 g', 'nad 8 g'], ex = ['', 'káva s mliekom, kyslá smotana', 'jogurt, zmrzlina', 'pohár mlieka, latte, kefír'];
+    const rows = s.bands.map((b, k) => `<div class="lact"><span>${names[k]}${ex[k] ? `<br><span class="tiny">${ex[k]}</span>` : ''}</span>
+      <span class="wk-bar"><i style="width:${b.n >= 3 ? Math.round(b.hit / b.n * 100) : 0}%"></i></span><b>${b.n ? `${b.hit} z ${b.n}` : '–'}</b></div>`).join('');
+    const k = s.limit ? s.bands.indexOf(s.limit) : -1, f = s.fine ? s.bands.indexOf(s.fine) : -1;
+    const txt = s.limit ? `Ťažkostí pribúda pri jedlách, kde je laktózy <b>${names[k]}</b>.${f > 0 ? ` Množstvo <b>${names[f]}</b> zatiaľ vyzerá v poriadku.` : ''}`
+      : f > 0 ? `Množstvo <b>${names[f]}</b> zatiaľ vyzerá v poriadku.` : 'Zatiaľ málo údajov na určenie hranice (treba aspoň 5 jedál v pásme).';
+    return `<div class="card"><h2>Koľko laktózy znášaš</h2><p class="small" style="margin:0 0 8px">${txt}</p>
+      <p class="tiny" style="margin:0 0 4px">Po koľkých jedlách prišli do ${s.toH} h ťažkosti:</p>${rows}
+      <p class="tiny" style="margin:10px 0 0">Gramy sú hrubý odhad z názvu a porcie. Presnejšie to bude, keď k mlieku či jogurtu dopíšeš množstvo, napr. 200 ml. Jedlá s enzýmom sa nerátajú${s.unknown ? `, ${s.unknown} mliečnych jedál sa nedalo odhadnúť` : ''}.</p></div>`;
+  }
+
+  // ---------- Panely ----------
+  const blSheet = (title, body, btns) => {
+    $('#mini-sheet').innerHTML = `<div class="sheet-head"><h2>${title}</h2><button type="button" class="x" data-act="mini-close" aria-label="Zavrieť">✕</button></div>${body}<div class="savebar">${btns}</div>`;
+    if (!openSheets.includes('mini-sheet')) openSheet('mini-sheet'); else $('#mini-sheet').scrollTop = 0;
+  };
+
+  function openBlindNew(ml) {
+    if (meta.test || meta.reintro) { toast('Najprv ukonči prebiehajúci test alebo zavádzanie.'); return; }
+    blDraft = { ml: ml || 250 };
+    blSheet('Slepý test mlieka',
+      grp('Ako to prebieha', `<ol class="steps small"><li>Appka vyžrebuje poradie ${BL_N} pohárov. Vidí ho len <b>pomocník</b>, napríklad manžel.</li>
+        <li>Každý druhý deň v rovnakom čase vypiješ jeden pohár a ťukneš na <b>Vypila som</b>.</li>
+        <li>Ťažkosti zapisuješ ako vždy. Na konci sa ukáže, po čom prišli.</li></ol>`) +
+      grp('Koľko mlieka v pohári?', `<div class="chips seg">${[125, 250].map(m => `<button type="button" class="chip${m === blDraft.ml ? ' on' : ''}" data-bl-ml="${m}">${m} ml · asi ${blG(m)} g</button>`).join('')}</div>
+        <p class="tiny" style="margin:8px 0 0">250 ml je bežný pohár. Ak mávaš po mlieku silné ťažkosti, začni so 125 ml.</p>`) +
+      grp('Počas testu', '<p class="small muted" style="margin:0">V deň nápoja neber laktázu a iné mliečne výrobky vynechaj aspoň 8 hodín predtým aj potom. Inak jedz ako obvykle a nič nové neskúšaj.</p>') +
+      grp('', sw('bl-safe', 'Nemám alergiu na mlieko (vyrážky, opuch, dýchavičnosť, zvracanie po mlieku)', false) +
+        '<p class="tiny" style="margin:8px 0 0">Pri alergii test nerob, je nebezpečný. Ak mávaš silné reakcie, si tehotná alebo máš iné ochorenie čreva, poraď sa najprv s lekárom.</p>'),
+      '<button type="button" class="btn primary" data-act="bl-start">Vyžrebovať poradie</button>');
+  }
+
+  // medzikrok, aby plán omylom nevidela tá, čo ho vidieť nemá
+  function openBlindGate() {
+    blSheet('Teraz podaj telefón',
+      grp('', '<p style="margin:0 0 8px"><b>Na ďalšej obrazovke je tajné poradie.</b></p><p class="small muted" style="margin:0">Podaj telefón pomocníkovi a nepozeraj sa. Ak poradie uvidíš, test stráca zmysel.</p>'),
+      '<button type="button" class="btn primary" data-act="bl-plan">Som pomocník, ukáž plán</button>');
+  }
+
+  function blindPlanText() {
+    const t = meta.blind;
+    return [`Slepý test mlieka: plán pre pomocníka (${t.ml} ml, ob deň)`, 'NEUKAZOVAŤ tej, čo pije!', '']
+      .concat(t.plan.map((x, i) => `Pohár ${i + 1}: ${BL_TYPE[x]}`), ['', ...BL_HOW.map(x => '- ' + x.replace(/<[^>]+>/g, ''))]).join('\n');
+  }
+  const BL_HOW = ['Kúp bežné aj bezlaktózové mlieko <b>rovnakej značky a tučnosti</b>.', 'Bezlaktózové je sladšie. Do <b>bežného</b> preto rozmiešaj asi 1 čajovú lyžičku cukru na 250 ml (pol na 125 ml).',
+    'Do oboch daj rovnako <b>lyžičku kakaa</b>, zakryje zvyšok rozdielu v chuti.', 'Priprav pohár osamote, škatuľu hneď odlož a nič neprezraď, ani výrazom tváre.'];
+  function openBlindPlan() {
+    const t = meta.blind;
+    if (!t) return;
+    const now = t.items.length;
+    blSheet('Plán pre pomocníka',
+      grp('Čo naliať', t.plan.map((x, i) => `<div class="ri-row${i < now ? ' past' : ''}"><span>Pohár ${i + 1}</span><span class="bl-type">${BL_TYPE[x]}</span></div>`).join('')) +
+      grp('Ako pripraviť', `<ol class="steps small">${BL_HOW.map(x => `<li>${x}</li>`).join('')}</ol>`) +
+      '<p class="tiny" style="margin:0 4px 12px">Plán si pošli do svojho telefónu, nie do spoločného chatu. Nájdeš ho aj neskôr: Súvislosti, Moje, Plán pre pomocníka.</p>',
+      '<button type="button" class="btn" data-act="bl-share">Poslať si plán</button><button type="button" class="btn primary" data-act="mini-close">Skryť plán</button>');
+  }
+
+  async function shareBlindPlan() {
+    const text = blindPlanText();
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+      toast('Plán skopírovaný ✓');
+    } catch (ex) {
+      if (!ex || ex.name !== 'AbortError') toast('Nepodarilo sa. Odfoť si obrazovku.');
+    }
+  }
+
+  // ---------- Akcie ----------
+  async function setBlind(fn) {
+    const t = JSON.parse(JSON.stringify(meta.blind));
+    fn(t);
+    await setMeta('blind', t);
+  }
+  const cryptoRnd = () => (window.crypto && crypto.getRandomValues ? crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296 : Math.random());
+
+  async function blindAction(a, el) {
+    const i = blindInfo();
+    if (a === 'bl-new') return openBlindNew();
+    if (a === 'bl-start') {
+      if (meta.blind) return;
+      if (!$('#bl-safe').checked) { toast('Najprv potvrď, že nemáš alergiu'); return; }
+      await setMeta('blind', { ml: blDraft.ml, start: Date.now(), plan: Analysis.blindPlan(BL_N, cryptoRnd), items: [], ended: null });
+      await addHistory('začal slepý test mlieka');
+      render();
+      return openBlindGate();
+    }
+    if (!i) return;
+    if (a === 'bl-gate') return openBlindGate();
+    if (a === 'bl-plan') return openBlindPlan();
+    if (a === 'bl-share') return shareBlindPlan();
+    if (a === 'bl-drink') {
+      if (!i.canDrink) return;
+      const now = Date.now();
+      const e = { id: uid(), type: 'food', ts: now, desc: 'skúšobný pohár ' + (i.items.length + 1), blind: true, stress: null, mood: null, note: '', created: now, updated: now,
+        portion: null, rushed: false, tv: 2, tags: [], noTags: [], amount: i.t.ml + ' ml', product: null, place: 'doma', enzyme: false };
+      await DB.put('entries', e);
+      entries.push(e);
+      await setBlind(t => { t.items.push({ ts: now, id: e.id, guess: null, done: false }); });
+      flashId = e.id;
+      buzz();
+      render();
+      toast('Nápoj zapísaný', { run: async () => {
+        await DB.del('entries', e.id);
+        entries = entries.filter(x => x.id !== e.id);
+        await setBlind(t => { t.items = t.items.filter(x => x.id !== e.id); });
+        render();
+      } });
+    } else if (a === 'bl-guess') {
+      if (!i.open) return;
+      await setBlind(t => { t.items[i.open.i].guess = el.dataset.v; });
+      render();
+    } else if (a === 'bl-done') {
+      if (!i.open || i.waiting) return;
+      await setBlind(t => { t.items[i.open.i].done = true; });
+      render();
+    } else if (a === 'bl-sym') {
+      if (!i.open) return;
+      const ts = Math.min(Date.now(), i.open.ts + 2 * 3600e3);
+      openEntry();
+      draft = Object.assign(newDraft('symptom'), { ts, tsTouched: true, tsCustom: true });
+      renderForm();
+    } else if (a === 'bl-stop' || a === 'bl-reveal') {
+      const few = ['b', 'z'].some(x => i.closed.filter(y => y.type === x).length < 3);
+      if (a === 'bl-stop' && !confirm(few ? 'Ukončiť slepý test? Zatiaľ je málo nápojov, takže z neho nič nevyplynie.' : 'Ukončiť slepý test a odkryť, čo bolo v pohároch?')) return;
+      // odkrytie: záznamy dostanú pravý názov a začnú sa rátať do vyhodnotenia
+      const upd = [];
+      i.t.items.forEach((x, k) => {
+        const e = entries.find(y => y.id === x.id);
+        if (e) { e.desc = `${BL_TYPE[i.t.plan[k]]} ${i.t.ml} ml (slepý test)`; delete e.blind; e.blindTest = true; e.updated = Date.now(); upd.push(e); }
+      });
+      if (upd.length) await DB.putMany('entries', upd);
+      if (!i.closed.length) { await setMeta('blind', null); render(); toast('Slepý test zrušený'); return; }
+      await setBlind(t => { t.ended = Date.now(); });
+      await addHistory('skončil slepý test mlieka');
+      insTab = 'mine';
+      switchView('insights');
+      const c = $('.bl-res');
+      if (c) c.scrollIntoView({ block: 'start' });
+    } else if (a === 'bl-save') {
+      const r = Analysis.blindResult(i.closed), v = blindVerdict(r, i.t.ml);
+      openFinding({ text: `laktóza ${blG(i.t.ml)} g (${i.t.ml} ml mlieka)`, status: v.status, fromBlind: true, nextMl: Number(el.dataset.ml) || 0,
+        note: `Slepý test: ${v.title.toLowerCase()}. Bežné mlieko ťažkosti ${r.b.hit} z ${r.b.n} (priemer ${num1(r.b.avg)}/10), bezlaktózové ${r.z.hit} z ${r.z.n} (${num1(r.z.avg)}/10). Podľa chuti uhádnuté ${r.right} z ${r.guessed}.` });
+    }
+  }
   // ---------- Prehľad pre lekára ----------
   function buildReport() {
     const all = [...entries].sort((a, b) => a.ts - b.ts);
@@ -3215,7 +3484,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
   async function doBackup() {
     if (!entries.length && !Object.keys(days).length) { toast('Zatiaľ nie je čo zálohovať'); return; }
     const settings = {};
-    ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'recipes', 'recurring', 'reintro', 'history', 'home'].forEach(k => { if (meta[k] !== undefined) settings[k] = meta[k]; });
+    ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'blind', 'recipes', 'recurring', 'reintro', 'history', 'home'].forEach(k => { if (meta[k] !== undefined) settings[k] = meta[k]; });
     const data = { app: 'dennik-jedla', version: 2, exported: new Date().toISOString(), entries, days: Object.values(days), settings };
     const ok = await saveFile('dennik-zaloha-' + todayStr() + '.json', 'application/json', JSON.stringify(data, null, 1));
     if (ok) {
@@ -3272,7 +3541,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     await DB.putMany('entries', valid);
     if (dayList.length) await DB.putMany('days', dayList);
     if (data.settings && typeof data.settings === 'object') {
-      for (const k of ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'recipes', 'recurring', 'reintro', 'history', 'home']) {
+      for (const k of ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'blind', 'recipes', 'recurring', 'reintro', 'history', 'home']) {
         if (data.settings[k] === undefined || meta[k] !== undefined) continue;
         const v = Clean.setting(k, data.settings[k]);
         if (v !== undefined) await setMeta(k, v);
@@ -3521,6 +3790,8 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     ['mine', 'Moje zistenia', 'Tvoj vlastný zoznam: čo vadí, čo nevadí a čo je podozrivé. Zapíšeš ho z výsledkov tlačidlom „Zapísať zistenie“ alebo ručne.'],
     ['mine', 'Test podozrivého (vynechanie)', 'Čísla ukážu len podozrenie. Istotu dá test: jednu vec na 7 až 21 dní vynechať a porovnať dni s ťažkosťami pred testom a počas neho. Vždy len jednu vec naraz.'],
     ['mine', 'Opätovné zavedenie', 'Keď bolo bez niečoho lepšie, vráti sa to späť: 3 dni po sebe malá, bežná a väčšia porcia. Denník sleduje ťažkosti 24 h po každej dávke a povie, či to vadí a od akého množstva. Pri alergii to nerob.'],
+    ['mine', 'Slepý test mlieka', 'Overí, či vadí naozaj laktóza. Pomocník každý druhý deň pripraví pohár bežného alebo bezlaktózového mlieka podľa vyžrebovaného poradia a ty nevieš, ktoré piješ. Po 10 pohároch denník odkryje výsledok. Ťažkosti sa sledujú 8 hodín. Pri alergii na mlieko test nerob.'],
+    ['mine', 'Koľko laktózy znášaš', 'Pri mliečnych jedlách denník odhadne gramy laktózy a porovná, po akom množstve prichádzajú ťažkosti. Pohár mlieka (250 ml) má asi 12 g, jogurt 5 g, zrejúci syr takmer nič. Je to odhad, presnejší s dopísaným množstvom.'],
     ['mine', 'Prehľad pre lekára', 'Zhrnutie posledných 30 dní na jednu stranu: graf ťažkostí, stolica, podozrenia, zistenia a lieky. Dá sa vytlačiť, uložiť ako PDF alebo poslať ako text.'],
     ['mine', 'Nastavenie výpočtu', 'Za koľko hodín po jedle sa ťažkosti priradia k jedlu (štandardne 0–6 h) a koľkokrát treba jedlo zjesť, kým sa vyhodnotí (štandardne 5×).'],
     ['settings', 'Moje intolerancie', 'Suroviny, o ktorých vieš, že ti vadia. Denník na ne upozorní pri zápise a vo výsledkoch ich sleduje podrobnejšie.'],
@@ -3548,6 +3819,8 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     'Ako apka rozhoduje, čo je podozrivé': 'výpočet algoritmus náhoda štatistika istota presnosť',
     'Filter dní': 'filtrovať zoznam stolica lieky ťažkosti',
     'Na obed ti sedelo (čo si dať)': 'čo jesť návrh nápad bezpečné jedlo raňajky večera',
+    'Slepý test mlieka': 'laktóza bezlaktózové pokus pomocník manžel placebo naslepo',
+    'Koľko laktózy znášaš': 'gramy hranica množstvo dávka mlieko intolerancia',
     'Prehľad pre lekára': 'lekár doktor vizita pdf tlač',
     'Lieky a doplnky': 'tabletky probiotiká vitamíny',
     'Stolica: Bristolská škála': 'hnačka zápcha riedka tvrdá',
@@ -3737,6 +4010,8 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       $$('[data-tt]').forEach(c => c.classList.toggle('on', c.dataset.tt === tDraft.tag));
       return;
     }
+    const bm = t.closest('[data-bl-ml]');
+    if (bm) { blDraft.ml = Number(bm.dataset.blMl); $$('[data-bl-ml]').forEach(c => c.classList.toggle('on', c === bm)); return; }
     const td = t.closest('[data-td]');
     if (td) { tDraft.days = Number(td.dataset.td); $$('[data-td]').forEach(c => c.classList.toggle('on', c === td)); return; }
 
@@ -3783,6 +4058,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       }
       refreshGroup(group, draft[f]);
       if (f === 'place' && (meta.home || []).length) refreshFoodExtras();   // doma/von mení rozpoznané skupiny
+      if (f === 'portion') refreshLactose();
       if (f === 'severity' && draft.severity >= 7) buzz(8);
       if (f === 'duration') $('#f-duration').value = draft.duration;
       if (f === 'severity') $('#sev-word').textContent = sevWord(draft.severity);
@@ -3908,6 +4184,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         if (!src) break;
         const now = Date.now();
         const copy = Object.assign(JSON.parse(JSON.stringify(src)), { id: uid(), ts: now, created: now, updated: now });
+        delete copy.blind; delete copy.blindTest;
         await DB.put('entries', copy);
         entries.push(copy);
         editingId = null;
@@ -4057,6 +4334,8 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         toast('Zistenie zmazané', { run: async () => { await setMeta('findings', prevF); render(); } });
         break;
       }
+      case 'bl-new': case 'bl-start': case 'bl-gate': case 'bl-plan': case 'bl-share': case 'bl-drink': case 'bl-guess':
+      case 'bl-done': case 'bl-sym': case 'bl-stop': case 'bl-reveal': case 'bl-save': await blindAction(act.dataset.act, act); break;
       case 'test-new': openTestNew(); break;
       case 'ri-new': openReintroNew(); break;
       case 'week-hide': await setMeta('weekSeen', act.dataset.end); renderToday(); break;
@@ -4166,7 +4445,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       draft.desc = t.value; t.classList.remove('invalid'); growDesc(); refreshFoodExtras();
     }
     else if (t.id === 'f-note') draft.note = t.value;
-    else if (t.id === 'f-amount') draft.amount = t.value;
+    else if (t.id === 'f-amount') { draft.amount = t.value; refreshLactose(); }
     else if (t.id === 'q') {
       searchQ = t.value;
       renderSearch();

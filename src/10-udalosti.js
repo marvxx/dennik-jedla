@@ -133,6 +133,8 @@
       $$('[data-tt]').forEach(c => c.classList.toggle('on', c.dataset.tt === tDraft.tag));
       return;
     }
+    const bm = t.closest('[data-bl-ml]');
+    if (bm) { blDraft.ml = Number(bm.dataset.blMl); $$('[data-bl-ml]').forEach(c => c.classList.toggle('on', c === bm)); return; }
     const td = t.closest('[data-td]');
     if (td) { tDraft.days = Number(td.dataset.td); $$('[data-td]').forEach(c => c.classList.toggle('on', c === td)); return; }
 
@@ -179,6 +181,7 @@
       }
       refreshGroup(group, draft[f]);
       if (f === 'place' && (meta.home || []).length) refreshFoodExtras();   // doma/von mení rozpoznané skupiny
+      if (f === 'portion') refreshLactose();
       if (f === 'severity' && draft.severity >= 7) buzz(8);
       if (f === 'duration') $('#f-duration').value = draft.duration;
       if (f === 'severity') $('#sev-word').textContent = sevWord(draft.severity);
@@ -304,6 +307,7 @@
         if (!src) break;
         const now = Date.now();
         const copy = Object.assign(JSON.parse(JSON.stringify(src)), { id: uid(), ts: now, created: now, updated: now });
+        delete copy.blind; delete copy.blindTest;
         await DB.put('entries', copy);
         entries.push(copy);
         editingId = null;
@@ -453,6 +457,8 @@
         toast('Zistenie zmazané', { run: async () => { await setMeta('findings', prevF); render(); } });
         break;
       }
+      case 'bl-new': case 'bl-start': case 'bl-gate': case 'bl-plan': case 'bl-share': case 'bl-drink': case 'bl-guess':
+      case 'bl-done': case 'bl-sym': case 'bl-stop': case 'bl-reveal': case 'bl-save': await blindAction(act.dataset.act, act); break;
       case 'test-new': openTestNew(); break;
       case 'ri-new': openReintroNew(); break;
       case 'week-hide': await setMeta('weekSeen', act.dataset.end); renderToday(); break;
@@ -562,7 +568,7 @@
       draft.desc = t.value; t.classList.remove('invalid'); growDesc(); refreshFoodExtras();
     }
     else if (t.id === 'f-note') draft.note = t.value;
-    else if (t.id === 'f-amount') draft.amount = t.value;
+    else if (t.id === 'f-amount') { draft.amount = t.value; refreshLactose(); }
     else if (t.id === 'q') {
       searchQ = t.value;
       renderSearch();

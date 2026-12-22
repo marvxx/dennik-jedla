@@ -1010,3 +1010,20 @@ details.more.pend > summary { padding: 6px 0; font-size: .8824rem; color: var(--
 .scale-ends.three span:nth-child(2) { text-align: center; }
 .linkbtn { display: block; margin: 8px 0 2px; padding: 6px 0; min-height: 36px; border: 0; background: none; color: var(--accent); font: inherit; font-size: .8235rem; font-weight: 600; text-align: left; cursor: pointer; }
 .banner.dur .nudge-btns .btn.ghost { min-width: 36px; }
+
+/* 4.4 slepý test a laktóza v gramoch */
+.bl-dots { display: flex; gap: 6px; }
+.bl-dots i { flex: 1; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.bl-dots i.on { background: var(--accent); }
+.bl-dots i.now { background: color-mix(in srgb, var(--accent) 45%, var(--surface-2)); }
+.bl-type { font-weight: 700; }
+.ri-row.past { opacity: .5; }
+.bl-res .ri-row, .bl-list .ri-row { padding: 6px 0; }
+.bl-list { margin-top: 10px; }
+.bl-list > summary { padding: 8px 0; color: var(--accent); font-weight: 600; font-size: .9412rem; cursor: pointer; }
+.lact { display: grid; grid-template-columns: minmax(0, 1.4fr) 1fr auto; align-items: center; gap: 10px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); font-size: .9412rem; font-weight: 600; }
+.lact .tiny { font-weight: 400; }
+.lact b { min-width: 58px; text-align: right; font-size: .8824rem; }
+#lac-hint { margin: 8px 0 0; }
+#lac-hint:empty { display: none; }
+.bl-res { scroll-margin-top: 60px; }

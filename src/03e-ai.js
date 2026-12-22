@@ -169,7 +169,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
   function aiPending(limit) {
     const cnt = new Map();
     for (const e of entries) {
-      if (e.type !== 'food' || isCoffee(e)) continue;
+      if (e.type !== 'food' || e.blind || e.blindTest || isCoffee(e)) continue;
       const d = String(e.desc || '').trim();
       const k = aiKeyOf(d);
       if (!cnt.has(k)) { if (!aiCandidate(d)) continue; cnt.set(k, { d, n: 0 }); }
@@ -180,7 +180,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
 
   // Po uložení jedla: rozpíše ho na pozadí a povie, čo našla
   async function aiAfterSave(e) {
-    if (!aiOn() || e.type !== 'food' || isCoffee(e) || !aiCandidate(e.desc)) return;
+    if (!aiOn() || e.type !== 'food' || e.blind || e.blindTest || isCoffee(e) || !aiCandidate(e.desc)) return;
     const { added, error } = await aiRun([e.desc.trim()]);
     if (added.length) {
       toast(added.map(r => cap(r.name) + ': ' + r.ingredients).join(' · '), { label: 'Upraviť', run: () => openInfo('recipes') });

@@ -290,10 +290,13 @@
     const wasTest = fDraft.fromTest ? meta.test : null;
     if (fDraft.fromTest) await setMeta('test', null);
     if (fDraft.fromReintro) await setMeta('reintro', null);
+    const nextMl = fDraft.fromBlind ? fDraft.nextMl : 0;
+    if (fDraft.fromBlind) await setMeta('blind', null);
     closeSheet('mini-sheet');
     render();
     // po teste, kde bolo bez toho lepšie, je ďalší krok opätovné zavedenie
     if (wasTest && f.status === 'bad' && !meta.reintro) toast('Zistenie uložené ✓', { label: 'Zaviesť späť', run: () => openReintroNew({ text: wasTest.what, tag: wasTest.tag }) });
+    else if (nextMl) toast('Zistenie uložené ✓', { label: `Skúsiť ${nextMl} ml`, run: () => openBlindNew(nextMl) });
     else toast('Zistenie uložené ✓');
   }
 
@@ -336,6 +339,7 @@
   // pre = predvyplnené z podozrivého: { tag } alebo { text }
   function openTestNew(pre) {
     pre = pre || {};
+    if (blindRuns()) { toast('Najprv ukonči slepý test mlieka.'); return; }
     tDraft = { tag: pre.tag || null, days: 14 };
     $('#mini-sheet').innerHTML = `<div class="sheet-head"><h2>Nový test</h2><button type="button" class="x" data-act="mini-close" aria-label="Zavrieť">✕</button></div>` +
       grp('Čo na čas vynecháš?', '<div class="chips">' + TAGS.map(([v, e, t]) => `<button type="button" class="chip${v === tDraft.tag ? ' on' : ''}" data-tt="${v}">${esc(t)}</button>`).join('') + '</div>' +

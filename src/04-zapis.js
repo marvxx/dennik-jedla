@@ -119,6 +119,11 @@
     const r = Analysis.recipeOf(draft.desc);
     return r.length ? 'Z Mojich jedál: <b>' + esc(r.map(x => x.ing).join(', ')) + '</b>' : '';
   }
+  // odhad laktózy podľa popisu, porcie a množstva
+  function lactoseHint() {
+    const g = Analysis.lactoseOf({ desc: draft.desc, tags: draft.tags, noTags: draft.noTags, tv: 2, place: draft.place, portion: draft.portion, amount: draft.amount });
+    return g >= 0.5 ? `Laktóza: asi <b>${g < 3 ? num1(g) : Math.round(g)} g</b>` : '';
+  }
 
   // Laktáza / enzým má zmysel len pri jedle s mliečnym alebo s mojou intoleranciou
   function enzymeHtml() {
@@ -134,6 +139,7 @@
     return esc(p.join(', '));
   }
 
+  function refreshLactose() { const l = $('#lac-hint'); if (l) l.innerHTML = lactoseHint(); }
   function refreshFoodExtras() {
     if (draft.type !== 'food') return;
     const tc = $('#tag-chips');
@@ -146,6 +152,7 @@
     if (rw) rw.innerHTML = riskWarnHtml();
     const rh = $('#rc-hint');
     if (rh) rh.innerHTML = recipeHint();
+    refreshLactose();
     const fb = $('#fav-btn');
     if (fb) { fb.textContent = favBtnText(); fb.classList.toggle('on', isFav(draft.desc)); }
   }
@@ -285,7 +292,7 @@
       h += `<div id="risk-warn">${riskWarnHtml()}</div>`;
       h += timeField();
       h += grp('Koľko?', chipGroup('portion', PORTION, { cls: 'seg' }) +
-        `<input type="text" id="f-amount" style="margin-top:10px" value="${esc(draft.amount)}" placeholder="presnejšie, napr. pol balenia, 5 ks" enterkeyhint="done">` +
+        `<input type="text" id="f-amount" style="margin-top:10px" value="${esc(draft.amount)}" placeholder="presnejšie, napr. 200 ml, 5 ks" enterkeyhint="done"><p class="tiny" id="lac-hint">${lactoseHint()}</p>` +
         (draft.product && draft.product.quantity ? `<p class="tiny" style="margin:6px 0 0">Celé balenie: ${esc(draft.product.quantity)}</p>` : ''));
       // menej častá časť formulára je zbalená; pri úprave sa otvorí, ak je v nej niečo vyplnené
       const detOpen = draft.detOpen != null ? draft.detOpen
@@ -371,6 +378,8 @@
       amount: (d.amount || '').trim(), product: d.product || null,
       place: d.place, enzyme: !!d.enzyme,
     });
+    if (old && old.blind) e.blind = true;   // nápoj zo slepého testu ostáva neodkrytý aj po úprave
+    if (old && old.blindTest) e.blindTest = true;
     if (type === 'symptom') Object.assign(e, { severity: d.severity, duration: d.duration.trim(), kinds: d.kinds.slice(), location: d.location });
     if (type === 'stool') Object.assign(e, { stool: d.stool });
 

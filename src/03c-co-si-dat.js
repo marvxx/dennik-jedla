@@ -22,7 +22,7 @@
       };
       const M = new Map();
       for (const e of entries) {
-        if (e.type !== 'food' || !e.desc || isCoffee(e)) continue;
+        if (e.type !== 'food' || !e.desc || e.blind || e.blindTest || isCoffee(e)) continue;
         if (e.ts + toH * 3600e3 > Date.now()) continue;   // ešte sa čaká
         const d = dayOf(e.ts);
         if (strict && !ix.sev[d] && !(days[d] && days[d].noSymptoms)) continue;   // deň bez informácie o ťažkostiach

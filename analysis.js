@@ -8,7 +8,7 @@
   // Slová, ktoré nie sú jedlo (po odstránení diakritiky)
   const STOP = new Set([
     'so', 'aj', 'zo', 'na', 'vo', 'do', 'bez', 'ku', 'po', 'pre', 'za', 'pri', 'od', 'ako', 'alebo',
-    'ale', 'ani', 'len', 'iba', 'asi', 'velmi', 'trochu', 'trosku', 'kus', 'kusok', 'kusky', 'malo', 'vela',
+    'slepy', 'test', 'skusobny', 'bezne', 'ale', 'ani', 'len', 'iba', 'asi', 'velmi', 'trochu', 'trosku', 'kus', 'kusok', 'kusky', 'malo', 'vela',
     'pol', 'jeden', 'jedna', 'jedno', 'jednu', 'dva', 'dve', 'tri', 'styri', 'lyzica', 'lyzicka',
     'lyzicky', 'lyzice', 'platok', 'platky', 'hrncek', 'pohar', 'poharik', 'miska', 'misku', 'tanier',
     'porcia', 'porciu', 'cely', 'cela', 'cele', 'celu', 'male', 'maly', 'mala', 'velky', 'velka',
@@ -348,7 +348,7 @@
     }
     const tags = new Set();
     ws.forEach(w => w.tags.forEach(t => tags.add(t)));
-    return { tags, used };
+    return { tags, used, ws };
   }
 
   function detectTags(desc) { return [...scan(desc, false).tags]; }
@@ -487,7 +487,7 @@
     let skipped = 0;
     // Len jedlá, ktorých časové okno už uplynulo
     const meals = entries.filter(e => {
-      if (e.type !== 'food' || e.ts + toH * HOUR > now) return false;
+      if (e.type !== 'food' || e.blind || e.ts + toH * HOUR > now) return false;   // blind = nápoj zo slepého testu, ešte neodkrytý
       if (usesNoSym && !dayKnown(localDate(e.ts)) && !dayKnown(localDate(e.ts + toH * HOUR))) { skipped++; return false; }
       return true;
     });
@@ -661,7 +661,7 @@
     const stacking = [];
     const allTags = new Set();
     info.forEach(x => x.tags.forEach(t => allTags.add(t)));
-    const allFood = entries.filter(e => e.type === 'food');
+    const allFood = entries.filter(e => e.type === 'food' && !e.blind);
     const foodTagList = allFood.map(e => ({ ts: e.ts, tags: mealTags(e) }));
     for (const t of allTags) {
       const tagTimes = foodTagList.filter(x => x.tags.includes(t)).map(x => x.ts).sort((a, b) => a - b);
@@ -771,6 +771,128 @@
     return out;
   }
 
+  // ---------- Laktóza v gramoch (hrubý odhad) ----------
+  // [začiatok slova, gramy v bežnej porcii, gramy v 100 g/ml]. Zrejúce syry a maslo majú laktózy takmer nič.
+  const LACT = [
+    [/^(parmez|eidam|emental|gouda|cheddar|niva|camembert|hermelin)/, 0.1, 0.1], [/^masl/, 0.1, 0.6],
+    [/^mozzarel|^feta/, 0.5, 1], [/^syr/, 0.4, 1], [/^bryndz/, 1.5, 2.5], [/^lucin/, 1, 3], [/^mascarpon/, 2, 4],
+    [/^ricott/, 3, 3], [/^tvaroh/, 3, 3], [/^(skyr|termix|pribin)/, 4, 3], [/^(smotan|zakys)/, 1.5, 3.5],
+    [/^jogurt/, 5, 3.2], [/^(kefir|acidk|cmar)/, 9, 3.8], [/^zmrzlin/, 5, 5], [/^puding/, 7, 4.7], [/^besamel/, 6, 4],
+    [/^milkshake/, 12, 4.8], [/^smoothie/, 5, 2], [/^latte/, 10, 4.5], [/^(cappuc|kapucin)/, 6, 4], [/^kakao$/, 12, 4.8],
+    [/^mliek/, 12, 4.8], [/^(mliec|mlecn)/, 4, 4],
+  ];
+  const PORTION_W = { mala: 0.5, normalna: 1, velka: 1.5 };
+  // „250 ml“, „2 dl“, „150 g“ → číslo v ml alebo g
+  function amountOf(t) {
+    const m = /(\d+(?:[.,]\d+)?)\s*(ml|dl|l|g)(?![\p{L}])/u.exec(String(t || '').toLowerCase());
+    if (!m) return null;
+    const v = Number(m[1].replace(',', '.')) * { ml: 1, dl: 100, l: 1000, g: 1 }[m[2]];
+    return v > 0 && v <= 3000 ? v : null;
+  }
+  /** Odhad laktózy v zázname v gramoch. 0 = bez laktózy, null = mliečne, ale nedá sa odhadnúť koľko. */
+  function lactoseOf(e) {
+    if (!mealTags(e).includes('mliecne')) return 0;
+    const home = HOME.length > 0 && (!e.place || e.place === 'doma');
+    const found = [];
+    const look = (text, inRecipe) => {
+      const ws = scan(text, home).ws;
+      const drink = ws.some(w => w.tags.has('kava') || /^caj/.test(w.n));
+      ws.forEach((w, i) => {
+        if (!w.tags.has('mliecne')) return;
+        const r = LACT.find(x => x[0].test(w.n));
+        if (!r) return;
+        let g = r[1];
+        // mlieko ako prísada: v káve či čaji trocha, v kaši asi 1,5 dl, v recepte podiel na porciu
+        if (/^mliek/.test(w.n)) { if (inRecipe) g = 4; else if (i && drink) g = 2.5; else if (i && PREPS.has(ws[i - 1].n)) g = 7; }
+        found.push({ k: stem(w.n), g, per: r[2] });
+      });
+    };
+    look(e.desc, false);
+    const own = found.length;
+    const ing = recipeIng(e.desc);
+    if (ing) look(ing, true);
+    if (!found.length) return null;
+    let uniq = found.filter((x, i) => found.findIndex(y => y.k === x.k) === i);
+    // „syr eidam“ je jeden syr, nie dva
+    if (uniq.length > 1 && uniq.some(x => x.per <= 0.1)) uniq = uniq.filter(x => x.k !== 'syr');
+    // presné množstvo platí, len ak je mliečna vec jediná
+    const amt = own === 1 && uniq.length === 1 ? amountOf(e.amount) || amountOf(e.desc) : null;
+    if (amt) return amt * uniq[0].per / 100;
+    return uniq.reduce((s, x) => s + x.g, 0) * (PORTION_W[e.portion] || 1);
+  }
+
+  // Ťažkosti podľa množstva laktózy v jedle. Jedlá s enzýmom sa nerátajú.
+  const LACT_BANDS = [[0, 0.5], [0.5, 3], [3, 8], [8, Infinity]];
+  function lactoseStats(entries, days, opts) {
+    const now = (opts && opts.now) || Date.now(), toH = 8;
+    const strict = usesMarks(entries, days || {});
+    const sym = entries.filter(e => e.type === 'symptom').map(e => e.ts).sort((a, b) => a - b);
+    const symDays = new Set(sym.map(localDate));
+    const known = d => !strict || symDays.has(d) || !!(days[d] && days[d].noSymptoms);
+    const bands = LACT_BANDS.map(([a, b]) => ({ from: a, to: b, n: 0, hit: 0 }));
+    let unknown = 0;
+    const foods = entries.filter(e => e.type === 'food' && !e.blind).map(e => ({ e, g: lactoseOf(e) }));
+    for (const { e, g } of foods) {
+      if (e.enzyme || e.ts + toH * HOUR > now || !known(localDate(e.ts))) continue;
+      if (g === null) { unknown++; continue; }
+      // jedlo bez laktózy krátko po mliečnom by sa rátalo nesprávne, preto sa vynechá
+      if (g < 0.5 && foods.some(x => x.e !== e && (x.g === null || x.g >= 3) && Math.abs(x.e.ts - e.ts) < toH * HOUR)) continue;
+      const b = bands.find(x => g >= x.from && g < x.to);
+      b.n++;
+      if (sym.some(t => t >= e.ts && t <= e.ts + toH * HOUR)) b.hit++;
+    }
+    const base = bands[0], rate = b => (b.n ? b.hit / b.n : 0);
+    // hranica: najnižšie pásmo, kde je ťažkostí preukázateľne viac ako po jedle bez laktózy
+    let limit = null, fine = null;
+    if (base.n >= 5) {
+      for (const b of bands.slice(1)) {
+        if (b.n < 5) continue;
+        if (rate(b) >= 1.5 * rate(base) && b.hit >= 2 && fisherP(b.hit, b.n, b.hit + base.hit, b.n + base.n) < 0.05) { limit = b; break; }
+        if (rate(b) <= rate(base) + 0.1) fine = b;
+      }
+    }
+    return { bands, unknown, limit, fine, toH };
+  }
+
+  // ---------- Slepý test ----------
+  /** Vyžrebuje poradie: rovnako veľa bežných („b“) a bezlaktózových („z“), najviac tri rovnaké za sebou. */
+  function blindPlan(n, rnd) {
+    rnd = rnd || Math.random;
+    for (;;) {
+      const a = Array.from({ length: n }, (_, i) => (i < n / 2 ? 'b' : 'z'));
+      for (let i = n - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+      if (!/bbbb|zzzz/.test(a.join(''))) return a;
+    }
+  }
+  /** items: [{type: 'b'|'z', sev: 0–10, guess: 'b'|'z'|'?'}]. p = ako často by taký rozdiel vyšiel náhodou:
+      prejdú sa všetky možné poradia nápojov (presný permutačný test sily ťažkostí). */
+  function blindResult(items) {
+    const B = items.filter(x => x.type === 'b'), Z = items.filter(x => x.type === 'z');
+    const HIT = 3;   // slabé pocity (1–2) sa nerátajú ako ťažkosti
+    const sum = l => l.reduce((s, x) => s + x.sev, 0), hits = l => l.filter(x => x.sev >= HIT).length;
+    const obs = sum(B), n = items.length, k = B.length;
+    let all = 0, ge = 0;
+    const walk = (i, left, s) => {
+      if (left === 0) { all++; if (s >= obs) ge++; return; }
+      if (n - i < left) return;
+      walk(i + 1, left - 1, s + items[i].sev);
+      walk(i + 1, left, s);
+    };
+    walk(0, k, 0);
+    const p = all ? ge / all : 1;
+    const bh = hits(B), zh = hits(Z);
+    const guesses = items.filter(x => x.guess === 'b' || x.guess === 'z');
+    const right = guesses.filter(x => x.guess === x.type).length;
+    let verdict = 'unclear';
+    if (k < 3 || Z.length < 3) verdict = 'few';
+    else if (p < 0.05 && bh > zh) verdict = 'reacts';
+    else if (p < 0.15 && bh > zh) verdict = 'maybe';
+    else if (bh <= 1 && zh <= 1) verdict = 'fine';
+    else if (zh >= 2 && zh >= bh - 1) verdict = 'both';
+    return { verdict, p, b: { n: k, hit: bh, avg: k ? obs / k : 0 }, z: { n: Z.length, hit: zh, avg: Z.length ? sum(Z) / Z.length : 0 },
+      guessed: guesses.length, right, seen: guesses.length >= 6 && right / guesses.length >= 0.8 };
+  }
+
   // Najhoršie a najlepšie dni: čo sa jedlo len v jedných a nie v druhých
   function bestWorst(entries, days, now) {
     days = days || {};
@@ -780,7 +902,7 @@
       const d = localDate(e.ts);
       if (d >= today) continue;
       if (e.type === 'symptom') sev[d] = Math.max(sev[d] || 0, e.severity || 1);
-      if (e.type === 'food') (foods[d] = foods[d] || []).push(e);
+      if (e.type === 'food' && !e.blind) (foods[d] = foods[d] || []).push(e);
     }
     const usesNoSym = usesMarks(entries, days);
     const worst = Object.keys(sev).filter(d => foods[d]).sort((a, b) => sev[b] - sev[a] || (a < b ? 1 : -1)).slice(0, 3);
@@ -903,7 +1025,7 @@
     return out.sort((a, b) => b.uses - a.uses);
   }
 
-  const api = { usesMarks, manualTags, fisherP, analyze, bestWorst, evidence, medEffects, matcher, cyclePhases, setRecipes, recipeOf, expand, setCustomTags, setHome, wordsFor, tokenize, stem, norm, localDate, detectTags, mealTags, BASE };
+  const api = { lactoseOf, lactoseStats, blindPlan, blindResult, usesMarks, manualTags, fisherP, analyze, bestWorst, evidence, medEffects, matcher, cyclePhases, setRecipes, recipeOf, expand, setCustomTags, setHome, wordsFor, tokenize, stem, norm, localDate, detectTags, mealTags, BASE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Analysis = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -45,7 +45,7 @@
       return deep(d, 0);
     }
     // čo má byť zoznam, čo objekt a čo číslo
-    const SHAPE = { products: isObj, reintro: isObj, test: isObj, customTags: Array.isArray, intol: Array.isArray, favorites: Array.isArray,
+    const SHAPE = { products: isObj, reintro: isObj, test: isObj, blind: isObj, customTags: Array.isArray, intol: Array.isArray, favorites: Array.isArray,
       findings: Array.isArray, recipes: Array.isArray, recurring: Array.isArray, history: Array.isArray, home: Array.isArray,
       fromH: isFinite, toH: isFinite, minN: isFinite };
     function setting(k, v) {
@@ -54,6 +54,8 @@
       if (k === 'customTags') return o.filter(c => isObj(c) && /^c_[\w-]+$/.test(c.id || ''));
       if (k === 'recurring') return o.filter(r => isObj(r) && r.id && has(TYPES, r.type) && r.h != null && r.m != null);
       if (k === 'reintro' && !(Array.isArray(o.doses) && o.doses.length === 3 && o.start != null)) return undefined;
+      if (k === 'blind' && !(Array.isArray(o.plan) && o.plan.length && o.plan.every(x => x === 'b' || x === 'z') && Array.isArray(o.items)
+        && o.items.length <= o.plan.length && o.items.every(x => isObj(x) && x.id && x.ts != null) && (o.ml === 125 || o.ml === 250))) return undefined;
       if (k === 'test' && (o.start == null || num(o.days) === null)) return undefined;
       return o === null ? undefined : o;
     }
