@@ -353,7 +353,14 @@
     return null;
   }
 
+  // dvojité ťuknutie na Uložiť nesmie zapísať záznam dvakrát
+  let saving = false;
   async function saveDraft() {
+    if (saving) return;
+    saving = true;
+    try { await saveDraftNow(); } finally { saving = false; }
+  }
+  async function saveDraftNow() {
     if (!draft.type || !openSheets.includes('entry-sheet')) return;   // ťuknutie počas zatvárania panela
     const err = validate();
     if (err) {
@@ -386,7 +393,7 @@
     try {
       await DB.put('entries', e);
     } catch (ex) {
-      toast('Nepodarilo sa uložiť ');
+      toast('Nepodarilo sa uložiť. Skús to znova.');
       console.error(ex);
       return;
     }

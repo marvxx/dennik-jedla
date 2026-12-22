@@ -69,8 +69,23 @@
   const PLANT_MILK = /^(mandlov|ovsen|kokosov|ryzov|orechov|lieskov|kesu|konopn|spaldov|pohankov|hrachov)/;
   const NUT_BUTTER = /^(arasid|mandlov|orechov|lieskov|kesu|kokosov|kakaov|sezam|pistaci)/;
   const MILKY = /^(mliek|smotan|slahack|latte|cappuc|kapucin)/;
-  const MILK_DRINK = /^(latte|cappuc|kapucin|kakao|puding|smoothie|milkshake)/;
+  const MILK_DRINK = /^(latte|cappuc|kapucin|kakao|puding|smoothie|milkshake|macchiat|white|kav|cokolad|kas|palacink|lievan)/;
   const DAIRY = /^(mliek|smotan|slahack|syr|jogurt|tvaroh|masl|zmrzlin|puding|latte|cappuc|kapucin|kefir|parmez|mozzarel|feta|skyr)/;
+  // Hotové jedlá a nápoje, ktoré mliečne obsahujú takmer vždy, hoci to z názvu nevidno
+  const DISH = /^(pizz|lasagn|cheesecak|tiramis|carbonar|palacink|lievan|kremes|tzatzik|macchiat|nutell|raffael|milka$|kinder$|monte$)/;
+  const DISH2 = [[/^flat$/, /^white/], [/^panna$/, /^cott/], [/^horuc/, /^cokolad/], [/^biel/, /^(kav|cokolad)/], [/^(zemiakov|krupicov)/, /^kas/]];
+  const NO_DAIRY = /^(syr|mliek|mliec|mozzarel|smotan|mascarpon)/;
+  /** Poradie slov, ktoré sú takým jedlom. skip = názvy Mojich jedál: tie majú suroviny rozpísané presne. */
+  function dishWords(ns, skip) {
+    // „pizza bez syra“, „palacinky bez kravského mlieka“
+    if (ns.some((n, i) => n === 'bez' && (NO_DAIRY.test(ns[i + 1] || '') || (ADJ_GEN.test(ns[i + 1] || '') && NO_DAIRY.test(ns[i + 2] || ''))))) return [];
+    const out = [];
+    ns.forEach((n, i) => {
+      if (!DISH.test(n) && !(i && DISH2.some(([a, c]) => a.test(ns[i - 1]) && c.test(n)))) return;
+      if (!(skip || []).some(x => x.includes(n))) out.push(i);
+    });
+    return out;
+  }
   const FILL = /^(bio|barist|nesladen|sladen)/;
   /** Poradie slov, ktoré vyzerajú ako mliečne, ale sú rastlinné. */
   function plantWords(ns) {
@@ -79,7 +94,7 @@
       const all = PLANT_ALL.test(n), milk = all || PLANT_MILK.test(n), nut = NUT_BUTTER.test(n);
       if (!milk && !nut) return;
       const j = FILL.test(ns[i + 1] || '') ? i + 2 : i + 1;
-      const fits = w => !!w && (all ? DAIRY.test(w) : (milk && MILKY.test(w)) || (nut && /^masl/.test(w)));
+      const fits = w => !!w && (all ? DAIRY.test(w) || DISH.test(w) : (milk && MILKY.test(w)) || (nut && /^masl/.test(w)));
       let hit = -1;
       if (fits(ns[j])) hit = j;
       // „mlieko ovsené“: prídavné meno až za slovom, len na konci alebo pred predložkou
@@ -185,7 +200,8 @@
     mliecne: ['mliek', 'mliec', 'smotan', 'syr', 'tvaroh', 'jogurt', 'kefir', 'masl', 'zmrzlin', 'bryndz', 'mozzarel',
       'parmez', 'eidam', 'emental', 'niva', 'puding', 'latte', 'cappuc', 'kapucin', 'acidk', 'zakys', 'cmar', 'mascarpon',
       'ricott', 'feta', 'gouda', 'besamel', 'skyr', 'lucin', 'termix', 'pribin', 'cheddar', 'camembert', 'hermelin',
-      'kakao', 'smoothie', 'milkshake', 'mlecn'],
+      'kakao', 'smoothie', 'milkshake', 'mlecn', 'parenic', 'korbac', 'ostiep', 'zincic', 'encian', 'gorgonzol', '=brie', 'cottage',
+      'ayran', 'halloumi', 'burrat', 'roquefort', 'pecorin', 'philadelph', 'gervais', 'actimel', 'activi', '=aktivia', 'srvatk'],
     lepok: ['muk', 'krupic', 'chlieb', 'chleb', 'rozok', 'rozk', 'pecivo', 'cestovin', 'spaget', 'makaron', 'pizz', 'knedl', 'halusk',
       'piroh', 'palacink', 'bagel', 'croiss', 'kroas', 'tortil', 'susienk', 'kolac', 'buchti', 'buchty', 'buchta', 'tort',
       'keks', 'oblat', 'muffin', 'zavin', 'strudl', 'psen', 'jacmen', 'pivo', 'piva', 'langos', 'rezen', 'struhank',
@@ -200,7 +216,7 @@
     strukoviny: ['fazul', 'sosovic', 'hrach', 'cicer', 'soj', 'hummus', 'edamam', 'tofu', 'strukov'],
     histamin: ['zrej', 'parmez', 'salam', 'klobas', 'udenin', 'uden', 'tuniak', 'sardin', 'kysl', 'vino', 'vina', 'vinom',
       'spenat', 'avokad', 'jahod', 'cokolad', 'ancovic', 'makrel', 'sunk', 'slanin', 'hermelin', 'olomouc', 'tvaruz'],
-    kava: ['kav', 'espres', 'latte', 'cappuc', 'kapucin', 'presso', 'lungo'],
+    kava: ['kav', 'espres', 'macchiat', 'latte', 'cappuc', 'kapucin', 'presso', 'lungo'],
     alkohol: ['pivo', 'piva', 'vino', 'vina', 'vinom', 'vodk', '=rum', '=gin', 'borovick', 'slivovic', 'prosecc', 'sampan',
       'whisk', 'liker', 'koktejl', 'aperol', 'radler', 'hruskovic', 'becher', 'fernet', 'jager', 'tequil', 'martini'],
     sycene: ['sod', 'cola', 'kofol', 'sprite', 'fanta', 'mineralk', 'sycen', 'perliv', 'tonic', 'limonad', 'pivo', 'piva',
@@ -307,8 +323,9 @@
   let HOME = [];
   function setHome(list) { HOME = (list || []).filter(k => HOME_RULES[k]); }
 
-  function scan(text, home) {
+  function scan(text, home, skip) {
     const ws = scanRaw(text).map(([n, t]) => ({ n, tags: new Set(t) }));
+    dishWords(ws.map(w => w.n), skip).forEach(i => { ws[i].tags.add('mliecne'); if (/^white/.test(ws[i].n)) ws[i].tags.add('kava'); });
     const used = new Set();   // varianty spomenuté v texte
     const near = (from, step, max, g) => {
       for (let j = from, c = 0; j >= 0 && j < ws.length && c < max; j += step, c++) if (ws[j].tags.has(g)) return j;
@@ -374,7 +391,7 @@
       Čo je napísané v zázname, má prednosť pred receptom („segedín s bezlaktózovou smotanou“). */
   function mealTags(e) {
     const home = HOME.length > 0 && (!e.place || e.place === 'doma');
-    const own = scan(e.desc, home);
+    const own = scan(e.desc, home, recipeOf(e.desc).map(x => x.n));
     const s = new Set(own.tags);
     const ing = recipeIng(e.desc);
     if (ing) {
@@ -780,6 +797,11 @@
     [/^jogurt/, 5, 3.2], [/^(kefir|acidk|cmar)/, 9, 3.8], [/^zmrzlin/, 5, 5], [/^puding/, 7, 4.7], [/^besamel/, 6, 4],
     [/^milkshake/, 12, 4.8], [/^smoothie/, 5, 2], [/^latte/, 10, 4.5], [/^(cappuc|kapucin)/, 6, 4], [/^kakao$/, 12, 4.8],
     [/^mliek/, 12, 4.8], [/^(mliec|mlecn)/, 4, 4],
+    [/^(encian|gorgonzol|brie|roquefort|pecorin)/, 0.1, 0.1], [/^(parenic|korbac|ostiep|halloumi|burrat)/, 0.4, 1], [/^(philadelph|gervais)/, 1, 3],
+    [/^cottage/, 4, 2.7], [/^zincic/, 9, 4], [/^ayran/, 8, 3], [/^(actimel|activi|aktivia)/, 4, 3.5], [/^srvatk/, 1.5, 5],
+    [/^pizz/, 2, 0.7], [/^lasagn/, 6, 2], [/^(cheesecak|tiramis|cott)/, 4, 3], [/^carbonar/, 1.5, 0.5], [/^(palacink|lievan)/, 4, 2], [/^kremes/, 5, 3.5],
+    [/^tzatzik/, 2, 2], [/^macchiat/, 1, 2], [/^white/, 7, 4.4], [/^nutell/, 1, 3.5], [/^(raffael|milka|kinder)/, 3, 9], [/^monte/, 4, 4],
+    [/^kav/, 4, 2], [/^cokolad/, 4, 9], [/^kas/, 2, 1],
   ];
   const PORTION_W = { mala: 0.5, normalna: 1, velka: 1.5 };
   // „250 ml“, „2 dl“, „150 g“ → číslo v ml alebo g
@@ -793,32 +815,41 @@
   function lactoseOf(e) {
     if (!mealTags(e).includes('mliecne')) return 0;
     const home = HOME.length > 0 && (!e.place || e.place === 'doma');
-    const found = [];
+    const names = recipeOf(e.desc).map(x => x.n);
     const look = (text, inRecipe) => {
-      const ws = scan(text, home).ws;
+      const ws = scan(text, home, names).ws, out = [];
       const drink = ws.some(w => w.tags.has('kava') || /^caj/.test(w.n));
+      // „káva s 50 ml mlieka“: množstvo patrí mlieku; „káva s mliekom 200 ml“: celému nápoju
+      const own = /\d\s*(ml|dl|l)\s+(\p{L}+\s+)?mliek/u.test(String(text || '').toLowerCase());
       ws.forEach((w, i) => {
         if (!w.tags.has('mliecne')) return;
         const r = LACT.find(x => x[0].test(w.n));
         if (!r) return;
-        let g = r[1];
-        // mlieko ako prísada: v káve či čaji trocha, v kaši asi 1,5 dl, v recepte podiel na porciu
-        if (/^mliek/.test(w.n)) { if (inRecipe) g = 4; else if (i && drink) g = 2.5; else if (i && PREPS.has(ws[i - 1].n)) g = 7; }
-        found.push({ k: stem(w.n), g, per: r[2] });
+        let g = r[1], per = r[2];
+        const prev = i ? ws[i - 1].n : '', part = PREPS.has(prev) || (i > 1 && PREPS.has(ws[i - 2].n));
+        if (/^mliek/.test(w.n)) {
+          // mlieko ako prísada: v káve či čaji trocha, v kaši asi 1,5 dl, v recepte podiel na porciu
+          if (inRecipe) g = 4;
+          else if (i && drink) { g = 2.5; if (!own) per = 1.2; }
+          else if (part) g = 7;
+        } else if (/^cokolad/.test(w.n) && /^horuc/.test(prev)) { g = 10; per = 4.5; }
+        else if (/^kas/.test(w.n) && /^krupicov/.test(prev)) { g = 10; per = 4; }
+        else if (/^mliec/.test(w.n) && /^(ryz|kas)/.test((ws[i + 1] || {}).n || '')) g = 8;
+        out.push({ k: stem(w.n), g, per, part, base: DISH.test(w.n) || MILK_DRINK.test(w.n) });
       });
+      // „kakao s mliekom“, „pizza so syrom“: prísada je už zarátaná v jedle
+      let uniq = out.filter((x, i) => out.findIndex(y => y.k === x.k) === i && !(x.part && out.slice(0, i).some(y => y.base)));
+      // „syr eidam“ je jeden syr, nie dva
+      if (uniq.length > 1 && uniq.some(x => x.per <= 0.1)) uniq = uniq.filter(x => x.k !== 'syr');
+      return uniq;
     };
-    look(e.desc, false);
-    const own = found.length;
-    const ing = recipeIng(e.desc);
-    if (ing) look(ing, true);
-    if (!found.length) return null;
-    let uniq = found.filter((x, i) => found.findIndex(y => y.k === x.k) === i);
-    // „syr eidam“ je jeden syr, nie dva
-    if (uniq.length > 1 && uniq.some(x => x.per <= 0.1)) uniq = uniq.filter(x => x.k !== 'syr');
+    const own = look(e.desc, false), ing = recipeIng(e.desc);
+    const all = own.concat(ing ? look(ing, true).filter(x => !own.some(y => y.k === x.k)) : []);
+    if (!all.length) return null;
     // presné množstvo platí, len ak je mliečna vec jediná
-    const amt = own === 1 && uniq.length === 1 ? amountOf(e.amount) || amountOf(e.desc) : null;
-    if (amt) return amt * uniq[0].per / 100;
-    return uniq.reduce((s, x) => s + x.g, 0) * (PORTION_W[e.portion] || 1);
+    const amt = own.length === 1 && all.length === 1 ? amountOf(e.amount) || amountOf(e.desc) : null;
+    if (amt) return amt * all[0].per / 100;
+    return all.reduce((t, x) => t + x.g, 0) * (PORTION_W[e.portion] || 1);
   }
 
   // Ťažkosti podľa množstva laktózy v jedle. Jedlá s enzýmom sa nerátajú.

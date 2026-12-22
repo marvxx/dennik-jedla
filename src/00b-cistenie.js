@@ -59,5 +59,22 @@
       if (k === 'test' && (o.start == null || num(o.days) === null)) return undefined;
       return o === null ? undefined : o;
     }
-    return { entry, day, setting };
+    // Spojenie nastavenia v telefóne so zálohou: zoznamy sa doplnia o chýbajúce, pri rovnakom platí telefón.
+    // undefined = nič sa nemení
+    const low = v => String(v || '').trim().toLowerCase();
+    const KEY = { findings: x => x.id, recurring: x => low(x.type + '|' + x.desc), customTags: x => x.id, recipes: x => low(x.name),
+      favorites: x => low(x.desc), history: x => x.ts + '|' + x.txt, intol: x => x };
+    function merge(k, cur, bak) {
+      if (bak === undefined) return undefined;
+      if (cur === undefined) return bak;
+      if (k === 'products') return isObj(cur) ? Object.assign({}, bak, cur) : bak;
+      if (k === 'home' && Array.isArray(cur) && !cur.length) return bak;
+      if (!has(KEY, k) || !Array.isArray(cur)) return undefined;
+      const seen = new Set(cur.map(KEY[k])), add = bak.filter(x => x && !seen.has(KEY[k](x)));
+      if (!add.length) return undefined;
+      const all = cur.concat(add);
+      if (k === 'favorites') return all.slice(0, 20);
+      return k === 'history' ? all.sort((a, b) => a.ts - b.ts).slice(-50) : all;
+    }
+    return { entry, day, setting, merge };
   })();

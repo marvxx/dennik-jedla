@@ -1,6 +1,17 @@
   // ---------- Udalosti ----------
   buildShell();
 
+  // tlačidlá, ktoré hneď zapíšu záznam: druhé ťuknutie krátko po prvom sa neráta
+  const ONCE = new Set(['quick-sym', 'quick-stool', 'coffee', 'rec-log', 'dup-now', 'ri-dose', 'bl-drink']);
+  let onceAt = 0;
+
+  // zápis zlyhal: povedať to a zobraziť, čo je naozaj uložené
+  window.addEventListener('unhandledrejection', ev => {
+    if (!ev.reason || !ev.reason.dbFail) return;
+    toast('Neuložilo sa. Zavri appku, otvor ju a skús to znova.');
+    load().then(() => { if (!openSheets.length) render(); }).catch(() => {});
+  });
+
   document.addEventListener('click', async ev => {
     const t = ev.target;
 
@@ -193,6 +204,10 @@
 
     const act = t.closest('[data-act]');
     if (!act) return;
+    if (ONCE.has(act.dataset.act)) {
+      if (Date.now() - onceAt < 800) return;
+      onceAt = Date.now();
+    }
     switch (act.dataset.act) {
       case 'add': openEntry(); break;
       case 'go-today': todayExpanded = false; goDay(todayStr()); break;

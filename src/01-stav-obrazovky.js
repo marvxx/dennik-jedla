@@ -31,8 +31,9 @@
   const favorites = () => meta.favorites || [];
 
   async function setMeta(key, value) {
+    const prev = meta[key];
     meta[key] = value;
-    await DB.put('meta', { key, value });
+    try { await DB.put('meta', { key, value }); } catch (ex) { meta[key] = prev; throw ex; }
   }
 
   async function load() {

@@ -253,13 +253,23 @@
     const valid = data.entries.map(Clean.entry).filter(Boolean);
     const dayList = Array.isArray(data.days) ? data.days.map(Clean.day).filter(Boolean) : [];
     const bad = data.entries.length - valid.length;
-    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?${bad ? `\n(${bad} poškodených sa vynechá)` : ''}\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy.`)) return;
+    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?${bad ? `\n(${bad} poškodených sa vynechá)` : ''}\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy. Nastavenia a zoznamy sa doplnia o to, čo v telefóne chýba.`)) return;
+    // nápoje zo slepého testu, ktorý sa už v telefóne nedokončí, sa odkryjú podľa plánu zo zálohy
+    const sets = data.settings && typeof data.settings === 'object' ? data.settings : {};
+    const oldBlind = Clean.setting('blind', sets.blind), busy = !!(meta.test || meta.reintro || meta.blind);
+    if (meta.blind !== undefined || busy || !oldBlind) valid.forEach(e => {
+      if (!e.blind || (meta.blind && meta.blind.items.some(x => x.id === e.id) && !meta.blind.ended)) return;
+      const i = oldBlind ? oldBlind.items.findIndex(x => x.id === e.id) : -1;
+      delete e.blind;
+      e.blindTest = true;
+      if (i >= 0) e.desc = `${BL_TYPE[oldBlind.plan[i]]} ${oldBlind.ml} ml (slepý test)`;
+    });
     await DB.putMany('entries', valid);
     if (dayList.length) await DB.putMany('days', dayList);
     if (data.settings && typeof data.settings === 'object') {
       for (const k of ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'blind', 'recipes', 'recurring', 'reintro', 'history', 'home']) {
-        if (data.settings[k] === undefined || meta[k] !== undefined) continue;
-        const v = Clean.setting(k, data.settings[k]);
+        if (data.settings[k] === undefined || (busy && ['test', 'blind', 'reintro'].includes(k))) continue;
+        const v = Clean.merge(k, meta[k], Clean.setting(k, data.settings[k]));
         if (v !== undefined) await setMeta(k, v);
       }
     }

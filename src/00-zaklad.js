@@ -1,5 +1,5 @@
 
-  const APP_VERSION = '4.4';
+  const APP_VERSION = '4.5';
 
   // Vzhľad: automaticky podľa telefónu, alebo ručne svetlý/tmavý (pamätá si ho tento prehliadač)
   const THEME_BG = { light: '#edf2f1', dark: '#0d1719' };
@@ -157,7 +157,7 @@
     }
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2200);
+    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : msg.length > 40 ? 4500 : 2200);
   }
 
   // Krátka vibrácia len pri dôležitých chvíľach (iPhone v Safari ju nepodporuje, nič sa nestane)
@@ -281,12 +281,25 @@
           if (!db.objectStoreNames.contains('days')) db.createObjectStore('days', { keyPath: 'date' });
           if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
         };
-        r.onsuccess = () => res(r.result);
-        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          r.result.onclose = () => { dbp = null; };   // iPhone vie spojenie na pozadí zavrieť
+          res(r.result);
+        };
+        r.onerror = () => { dbp = null; rej(r.error); };
       });
       return dbp;
     }
+    // prerušené spojenie sa raz otvorí nanovo; ak to nepomôže, chyba sa ohlási (pozri unhandledrejection)
     async function tx(store, mode, fn) {
+      try { return await tx1(store, mode, fn); } catch (_) { dbp = null; }
+      try { return await tx1(store, mode, fn); } catch (ex) {
+        dbp = null;
+        const err = new Error('Úložisko: ' + (ex && ex.message));
+        err.dbFail = true;
+        throw err;
+      }
+    }
+    async function tx1(store, mode, fn) {
       const db = await open();
       return new Promise((res, rej) => {
         const t = db.transaction(store, mode);
@@ -300,7 +313,7 @@
       });
     }
     // každý zápis zvýši verziu údajov, aby sa zapamätané výpočty prepočítali
-    const w = fn => { dataVer++; return fn(); };
+    const w = fn => { dataVer++; return fn().then(r => { dataVer++; return r; }); };
     return {
       all: store => tx(store, 'readonly', s => s.getAll()),
       put: (store, v) => w(() => tx(store, 'readwrite', s => s.put(v))),

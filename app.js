@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.4';
+  const APP_VERSION = '4.5';
 
   // Vzhľad: automaticky podľa telefónu, alebo ručne svetlý/tmavý (pamätá si ho tento prehliadač)
   const THEME_BG = { light: '#edf2f1', dark: '#0d1719' };
@@ -161,7 +161,7 @@
     }
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2200);
+    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : msg.length > 40 ? 4500 : 2200);
   }
 
   // Krátka vibrácia len pri dôležitých chvíľach (iPhone v Safari ju nepodporuje, nič sa nestane)
@@ -285,12 +285,25 @@
           if (!db.objectStoreNames.contains('days')) db.createObjectStore('days', { keyPath: 'date' });
           if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
         };
-        r.onsuccess = () => res(r.result);
-        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          r.result.onclose = () => { dbp = null; };   // iPhone vie spojenie na pozadí zavrieť
+          res(r.result);
+        };
+        r.onerror = () => { dbp = null; rej(r.error); };
       });
       return dbp;
     }
+    // prerušené spojenie sa raz otvorí nanovo; ak to nepomôže, chyba sa ohlási (pozri unhandledrejection)
     async function tx(store, mode, fn) {
+      try { return await tx1(store, mode, fn); } catch (_) { dbp = null; }
+      try { return await tx1(store, mode, fn); } catch (ex) {
+        dbp = null;
+        const err = new Error('Úložisko: ' + (ex && ex.message));
+        err.dbFail = true;
+        throw err;
+      }
+    }
+    async function tx1(store, mode, fn) {
       const db = await open();
       return new Promise((res, rej) => {
         const t = db.transaction(store, mode);
@@ -304,7 +317,7 @@
       });
     }
     // každý zápis zvýši verziu údajov, aby sa zapamätané výpočty prepočítali
-    const w = fn => { dataVer++; return fn(); };
+    const w = fn => { dataVer++; return fn().then(r => { dataVer++; return r; }); };
     return {
       all: store => tx(store, 'readonly', s => s.getAll()),
       put: (store, v) => w(() => tx(store, 'readwrite', s => s.put(v))),
@@ -375,7 +388,24 @@
       if (k === 'test' && (o.start == null || num(o.days) === null)) return undefined;
       return o === null ? undefined : o;
     }
-    return { entry, day, setting };
+    // Spojenie nastavenia v telefóne so zálohou: zoznamy sa doplnia o chýbajúce, pri rovnakom platí telefón.
+    // undefined = nič sa nemení
+    const low = v => String(v || '').trim().toLowerCase();
+    const KEY = { findings: x => x.id, recurring: x => low(x.type + '|' + x.desc), customTags: x => x.id, recipes: x => low(x.name),
+      favorites: x => low(x.desc), history: x => x.ts + '|' + x.txt, intol: x => x };
+    function merge(k, cur, bak) {
+      if (bak === undefined) return undefined;
+      if (cur === undefined) return bak;
+      if (k === 'products') return isObj(cur) ? Object.assign({}, bak, cur) : bak;
+      if (k === 'home' && Array.isArray(cur) && !cur.length) return bak;
+      if (!has(KEY, k) || !Array.isArray(cur)) return undefined;
+      const seen = new Set(cur.map(KEY[k])), add = bak.filter(x => x && !seen.has(KEY[k](x)));
+      if (!add.length) return undefined;
+      const all = cur.concat(add);
+      if (k === 'favorites') return all.slice(0, 20);
+      return k === 'history' ? all.sort((a, b) => a.ts - b.ts).slice(-50) : all;
+    }
+    return { entry, day, setting, merge };
   })();
   // ---------- Stav ----------
   let entries = [];
@@ -410,8 +440,9 @@
   const favorites = () => meta.favorites || [];
 
   async function setMeta(key, value) {
+    const prev = meta[key];
     meta[key] = value;
-    await DB.put('meta', { key, value });
+    try { await DB.put('meta', { key, value }); } catch (ex) { meta[key] = prev; throw ex; }
   }
 
   async function load() {
@@ -1819,7 +1850,14 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     return null;
   }
 
+  // dvojité ťuknutie na Uložiť nesmie zapísať záznam dvakrát
+  let saving = false;
   async function saveDraft() {
+    if (saving) return;
+    saving = true;
+    try { await saveDraftNow(); } finally { saving = false; }
+  }
+  async function saveDraftNow() {
     if (!draft.type || !openSheets.includes('entry-sheet')) return;   // ťuknutie počas zatvárania panela
     const err = validate();
     if (err) {
@@ -1852,7 +1890,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     try {
       await DB.put('entries', e);
     } catch (ex) {
-      toast('Nepodarilo sa uložiť ');
+      toast('Nepodarilo sa uložiť. Skús to znova.');
       console.error(ex);
       return;
     }
@@ -3537,13 +3575,23 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const valid = data.entries.map(Clean.entry).filter(Boolean);
     const dayList = Array.isArray(data.days) ? data.days.map(Clean.day).filter(Boolean) : [];
     const bad = data.entries.length - valid.length;
-    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?${bad ? `\n(${bad} poškodených sa vynechá)` : ''}\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy.`)) return;
+    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?${bad ? `\n(${bad} poškodených sa vynechá)` : ''}\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy. Nastavenia a zoznamy sa doplnia o to, čo v telefóne chýba.`)) return;
+    // nápoje zo slepého testu, ktorý sa už v telefóne nedokončí, sa odkryjú podľa plánu zo zálohy
+    const sets = data.settings && typeof data.settings === 'object' ? data.settings : {};
+    const oldBlind = Clean.setting('blind', sets.blind), busy = !!(meta.test || meta.reintro || meta.blind);
+    if (meta.blind !== undefined || busy || !oldBlind) valid.forEach(e => {
+      if (!e.blind || (meta.blind && meta.blind.items.some(x => x.id === e.id) && !meta.blind.ended)) return;
+      const i = oldBlind ? oldBlind.items.findIndex(x => x.id === e.id) : -1;
+      delete e.blind;
+      e.blindTest = true;
+      if (i >= 0) e.desc = `${BL_TYPE[oldBlind.plan[i]]} ${oldBlind.ml} ml (slepý test)`;
+    });
     await DB.putMany('entries', valid);
     if (dayList.length) await DB.putMany('days', dayList);
     if (data.settings && typeof data.settings === 'object') {
       for (const k of ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'blind', 'recipes', 'recurring', 'reintro', 'history', 'home']) {
-        if (data.settings[k] === undefined || meta[k] !== undefined) continue;
-        const v = Clean.setting(k, data.settings[k]);
+        if (data.settings[k] === undefined || (busy && ['test', 'blind', 'reintro'].includes(k))) continue;
+        const v = Clean.merge(k, meta[k], Clean.setting(k, data.settings[k]));
         if (v !== undefined) await setMeta(k, v);
       }
     }
@@ -3878,6 +3926,17 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
   // ---------- Udalosti ----------
   buildShell();
 
+  // tlačidlá, ktoré hneď zapíšu záznam: druhé ťuknutie krátko po prvom sa neráta
+  const ONCE = new Set(['quick-sym', 'quick-stool', 'coffee', 'rec-log', 'dup-now', 'ri-dose', 'bl-drink']);
+  let onceAt = 0;
+
+  // zápis zlyhal: povedať to a zobraziť, čo je naozaj uložené
+  window.addEventListener('unhandledrejection', ev => {
+    if (!ev.reason || !ev.reason.dbFail) return;
+    toast('Neuložilo sa. Zavri appku, otvor ju a skús to znova.');
+    load().then(() => { if (!openSheets.length) render(); }).catch(() => {});
+  });
+
   document.addEventListener('click', async ev => {
     const t = ev.target;
 
@@ -4070,6 +4129,10 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
 
     const act = t.closest('[data-act]');
     if (!act) return;
+    if (ONCE.has(act.dataset.act)) {
+      if (Date.now() - onceAt < 800) return;
+      onceAt = Date.now();
+    }
     switch (act.dataset.act) {
       case 'add': openEntry(); break;
       case 'go-today': todayExpanded = false; goDay(todayStr()); break;
