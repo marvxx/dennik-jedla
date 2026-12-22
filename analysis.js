@@ -1056,7 +1056,74 @@
     return out.sort((a, b) => b.uses - a.uses);
   }
 
-  const api = { lactoseOf, lactoseStats, blindPlan, blindResult, usesMarks, manualTags, fisherP, analyze, bestWorst, evidence, medEffects, matcher, cyclePhases, setRecipes, recipeOf, expand, setCustomTags, setHome, wordsFor, tokenize, stem, norm, localDate, detectTags, mealTags, BASE };
+  // ---------- „Môžem si to dať?“ ----------
+  /** Čo o jedle vieme ešte pred zjedením. q = rozpísané jedlo ako záznam (desc, tags, noTags, place, portion).
+      o = { risk, findings, suspects, limitG, testTag, toH, now }.
+      level: bad = radšej nie, care = opatrne, ok = doteraz sedelo, new = nevieme. */
+  function foodCheck(q, entries, days, o) {
+    o = o || {};
+    days = days || {};
+    const now = o.now || Date.now(), toH = o.toH || 6;
+    const auto = e => mealTags({ desc: e.desc, place: e.place });
+    const keys = text => tokenize(text).map(x => x[0]);
+    const inAll = (a, b) => a.every(x => b.includes(x));
+    const tags = mealTags(q), qa = auto(q), qk = keys(q.desc), qx = keys(expand(q.desc));
+    const risk = (o.risk || []).filter(t => tags.includes(t));
+    const g = lactoseOf(q);
+
+    // rovnaké jedlo a jedlá, kde bolo spolu s niečím iným
+    const sym = entries.filter(e => e.type === 'symptom').sort((a, b) => a.ts - b.ts);
+    const symDays = new Set(sym.map(e => localDate(e.ts))), strict = usesMarks(entries, days);
+    const known = d => !strict || symDays.has(d) || !!(days[d] && days[d].noSymptoms);
+    const blank = () => ({ n: 0, hit: 0, plain: 0, last: null });
+    const same = blank(), within = blank(), base = blank();
+    const without = /(^|\s)bez\s/.test(norm(String(q.desc || '')));
+    for (const e of entries) {
+      if (e.type !== 'food' || !e.desc || e.blind || e.blindTest) continue;
+      const s = sym.find(x => x.ts > e.ts && x.ts <= e.ts + toH * HOUR) || null;
+      const ripe = e.ts + toH * HOUR <= now, sure = !!s || (ripe && known(localDate(e.ts)));
+      const add = h => {
+        if (sure) { h.n++; if (s) h.hit++; if (!e.enzyme) h.plain++; }
+        if (!h.last || e.ts > h.last.ts) h.last = { ts: e.ts, desc: e.desc, sym: s, ripe, sure, enzyme: !!e.enzyme };
+      };
+      add(base);
+      if (!qk.length) continue;
+      const ek = keys(e.desc);
+      if (ek.length < qk.length && !recipeOf(e.desc).length) continue;
+      const ea = auto(e);
+      if (ek.length === qk.length && inAll(qk, ek) && ea.length === qa.length && inAll(qa, ea)) add(same);
+      else if (!without && inAll(qk, keys(expand(e.desc))) && inAll(qa, ea)) add(within);
+    }
+    const rate = h => (h.n ? h.hit / h.n : 0);
+    const worse = h => rate(h) >= 1.3 * rate(base);
+
+    // čo si už zapísala medzi zistenia
+    const found = (o.findings || []).filter(f => {
+      const text = norm(String(f.text || '')).trim();
+      if (!text) return false;
+      if (tags.some(t => (o.label ? norm(o.label(t)) : t) === text)) return true;
+      const fk = keys(f.text);
+      return fk.length > 0 && inAll(fk, qx) && inAll(auto({ desc: f.text }), tags);
+    }).map(f => ({ text: f.text, status: f.status, note: f.note || '', whole: inAll(qk, keys(f.text)) }));
+    const sus = (o.suspects || []).filter(s => !s.explainedBy && (s.id.startsWith('tag:') ? tags.includes(s.id.slice(4))
+      : !s.id.includes(':') && s.id.split('+').every(k => qx.includes(k))));
+
+    const overLimit = !!o.limitG && g != null && g >= o.limitG;
+    const onTest = !!o.testTag && tags.includes(o.testTag);
+    const goodSame = (same.plain >= 3 && !same.hit) || (same.plain >= 6 && rate(same) <= 0.15);
+    const goodAny = goodSame || found.some(f => f.status === 'ok' && f.whole) || (within.plain >= 6 && rate(within) <= 0.15 && !risk.length);
+    const strong = sus.some(s => s.verdict === 'strong');
+    let level;
+    if (found.some(f => f.status === 'bad') || (same.n >= 3 && rate(same) >= 0.6 && worse(same))
+      || ((overLimit || strong) && !goodSame)) level = 'bad';
+    else if (onTest || overLimit || strong || found.some(f => f.status === 'sus') || (risk.length && q.portion === 'velka')) level = 'care';
+    else if (goodAny) level = 'ok';
+    else if (risk.length || sus.length || same.hit || (within.n >= 3 && rate(within) >= 0.5 && worse(within))) level = 'care';
+    else level = 'new';
+    return { level, tags, risk, g, same, within, found, sus, overLimit, onTest, goodSame };
+  }
+
+  const api = { foodCheck, lactoseOf, lactoseStats, blindPlan, blindResult, usesMarks, manualTags, fisherP, analyze, bestWorst, evidence, medEffects, matcher, cyclePhases, setRecipes, recipeOf, expand, setCustomTags, setHome, wordsFor, tokenize, stem, norm, localDate, detectTags, mealTags, BASE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Analysis = api;
 })(typeof window !== 'undefined' ? window : globalThis);

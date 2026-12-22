@@ -1027,3 +1027,14 @@ details.more.pend > summary { padding: 6px 0; font-size: .8824rem; color: var(--
 #lac-hint { margin: 8px 0 0; }
 #lac-hint:empty { display: none; }
 .bl-res { scroll-margin-top: 60px; }
+
+/* 4.6: Môžem si to dať? */
+.ck-open { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; color: inherit; border: 0; cursor: pointer; }
+.ck-open > span:nth-child(2) { flex: 1; }
+.ck-open small { display: block; color: var(--ink-3); font-size: .8235rem; }
+.ck-open .chev { color: var(--ink-3); }
+.ck-wait { margin: 4px 4px 18px; }
+.ck-res { background: var(--surface); border-radius: 18px; padding: 16px 14px; margin: 0 0 18px; }
+.ck-res .verdict { margin: 0 0 10px; font-size: 1.0588rem; padding: 7px 14px; }
+.verdict.v-good { background: var(--food-soft); color: var(--food); }
+#ck-log:disabled { opacity: .45; }

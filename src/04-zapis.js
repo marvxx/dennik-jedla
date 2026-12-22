@@ -51,6 +51,7 @@
     if (!openSheets.includes('scan-sheet')) return;   // medzitým zavreté
     if (r.status === 'found') { applyProduct(r.product, false); return; }
     if (r.status === 'notfound') {
+      if (scanFor === 'check') { checkProduct(null, code); return; }
       draft.product = { code };
       if (!draft.place) draft.place = 'kupovane';
       closeSheet('scan-sheet');
@@ -65,8 +66,13 @@
         : 'Výrobok sa nepodarilo vyhľadať. Skús to znova.');
   }
 
+  const productName = p => (p.desc || [p.brand, p.name].filter((x, i, a) => x && !(i === 0 && a[1] && a[1].toLowerCase().includes(x.toLowerCase()))).join(' ')).trim();
+  const productFields = p => ({ code: p.code, name: p.name || '', brand: p.brand || '', quantity: p.quantity || '',
+    ingredients: p.ingredients || '', allergens: p.allergens || [], traces: p.traces || [] });
+
   function applyProduct(p, fromCache) {
-    const name = (p.desc || [p.brand, p.name].filter((x, i, a) => x && !(i === 0 && a[1] && a[1].toLowerCase().includes(x.toLowerCase()))).join(' ')).trim();
+    if (scanFor === 'check') { checkProduct(p); return; }
+    const name = productName(p);
     if (name) draft.desc = name;
     const tags = new Set(draft.tags);
     // výrobok zapamätaný staršou verziou: skupiny len z názvu sa rozpoznajú nanovo
@@ -74,8 +80,7 @@
     own.forEach(t => { if (TAGS.some(x => x[0] === t)) tags.add(t); });
     draft.tags = [...tags];
     draft.noTags = draft.noTags.filter(t => !tags.has(t));
-    draft.product = { code: p.code, name: p.name || '', brand: p.brand || '', quantity: p.quantity || '',
-      ingredients: p.ingredients || '', allergens: p.allergens || [], traces: p.traces || [] };
+    draft.product = productFields(p);
     if (!draft.place) draft.place = 'kupovane';
     closeSheet('scan-sheet');
     renderForm();

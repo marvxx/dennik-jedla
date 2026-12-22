@@ -98,6 +98,7 @@
       <div id="scrim"></div>
       <div class="sheet tall" id="entry-sheet" role="dialog" aria-label="Záznam"><form id="entry-form" autocomplete="off" novalidate></form></div>
       <div class="sheet tall" id="trace-dialog" role="dialog" aria-label="Čo predchádzalo"></div>
+      <div class="sheet tall" id="check-sheet" role="dialog" aria-label="Môžem si to dať?"></div>
       <div class="sheet tall" id="scan-sheet" role="dialog" aria-label="Skenovať výrobok"></div>
       <div class="sheet" id="mini-sheet" role="dialog"></div>
       <div class="sheet tall" id="report-sheet" role="dialog" aria-label="Prehľad pre lekára"></div>

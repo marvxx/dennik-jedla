@@ -277,7 +277,17 @@
         renderForm();
         break;
       }
+      case 'check': openCheck(); break;
+      case 'ck-close': closeSheet('check-sheet'); break;
+      case 'ck-scan': scanFor = 'check'; openScan(); break;
+      case 'ck-log': logChecked(); break;
+      case 'ck-set':
+        ck[act.dataset.f] = act.dataset.v;
+        $$('.chip', act.parentNode).forEach(c => c.classList.toggle('on', c === act));
+        refreshCheck();
+        break;
       case 'eat-idea': {
+        if (openSheets.includes('check-sheet')) closeSheet('check-sheet');
         // návrh „Čo si dať“: formulár s týmto jedlom, skupinami a miestom z posledného zápisu
         const val = act.dataset.idea;
         openEntry();
@@ -552,7 +562,7 @@
         break;
       }
       case 'report': openReport(); break;
-      case 'scan': openScan(); break;
+      case 'scan': scanFor = 'entry'; openScan(); break;
       case 'scan-close': closeSheet('scan-sheet'); break;
       case 'scan-retry': $('#scan-sheet').innerHTML = scanBody('Namier kameru na čiarový kód a chvíľu ju drž pokojne.'); scanStart(); break;
       case 'scan-manual': {
@@ -582,6 +592,7 @@
       if (/[\r\n]/.test(t.value)) t.value = t.value.replace(/\s*[\r\n]+\s*/g, ' ');
       draft.desc = t.value; t.classList.remove('invalid'); growDesc(); refreshFoodExtras();
     }
+    else if (t.id === 'ck-desc') { ck.desc = t.value; if (!t.value.trim()) ck.product = null; $('#ck-log').disabled = !t.value.trim(); clearTimeout(ckTimer); ckTimer = setTimeout(refreshCheck, 180); }
     else if (t.id === 'f-note') draft.note = t.value;
     else if (t.id === 'f-amount') { draft.amount = t.value; refreshLactose(); }
     else if (t.id === 'q') {

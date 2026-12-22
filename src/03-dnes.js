@@ -172,6 +172,7 @@
     h += stripHtml();
     if (isToday) h += nudgeHtml(d, list) + bannerHtml() + testBannerHtml() + reintroBannerHtml() + blindBannerHtml();
     h += quickCardHtml(d, list);
+    if (isToday) h += checkCardHtml();
     if (list.length) {
       h += ribbonHtml(list, d);
       h += '<div class="tl">' + list.map(entryRow).join('') + '</div>';

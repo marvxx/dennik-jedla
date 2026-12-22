@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.5';
+  const APP_VERSION = '4.6';
 
   // Vzhľad: automaticky podľa telefónu, alebo ručne svetlý/tmavý (pamätá si ho tento prehliadač)
   const THEME_BG = { light: '#edf2f1', dark: '#0d1719' };
@@ -507,6 +507,7 @@
       <div id="scrim"></div>
       <div class="sheet tall" id="entry-sheet" role="dialog" aria-label="Záznam"><form id="entry-form" autocomplete="off" novalidate></form></div>
       <div class="sheet tall" id="trace-dialog" role="dialog" aria-label="Čo predchádzalo"></div>
+      <div class="sheet tall" id="check-sheet" role="dialog" aria-label="Môžem si to dať?"></div>
       <div class="sheet tall" id="scan-sheet" role="dialog" aria-label="Skenovať výrobok"></div>
       <div class="sheet" id="mini-sheet" role="dialog"></div>
       <div class="sheet tall" id="report-sheet" role="dialog" aria-label="Prehľad pre lekára"></div>
@@ -874,6 +875,7 @@
     h += stripHtml();
     if (isToday) h += nudgeHtml(d, list) + bannerHtml() + testBannerHtml() + reintroBannerHtml() + blindBannerHtml();
     h += quickCardHtml(d, list);
+    if (isToday) h += checkCardHtml();
     if (list.length) {
       h += ribbonHtml(list, d);
       h += '<div class="tl">' + list.map(entryRow).join('') + '</div>';
@@ -1495,6 +1497,140 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       openAi();
     }
   }
+  // ---------- „Môžem si to dať?“: čo o jedle vie denník ešte pred zjedením ----------
+  let ck = null;          // { desc, portion, place, product }
+  let scanFor = 'entry';  // komu patrí naskenovaný výrobok: 'entry' = zápis, 'check' = táto kontrola
+
+  let ckTimer = 0;        // pri písaní sa prepočíta až po krátkej pauze
+
+  const CK_TXT = {
+    bad: ['Radšej nie', 'x', 'strong'], care: ['Opatrne', 'warn', 'sus'],
+    ok: ['Doteraz ti sedelo', 'check', 'good'], new: ['Zatiaľ neviem', 'q', 'none'],
+  };
+
+  // skupiny, ktoré pri tomto jedle naposledy ručne pridala alebo vypla, platia aj tu
+  function checkSource() {
+    const d = ck.desc.trim().toLowerCase();
+    return entries.filter(e => e.type === 'food' && !e.blind && (e.desc || '').trim().toLowerCase() === d).sort((a, b) => b.ts - a.ts)[0] || null;
+  }
+  function checkQuery() {
+    const src = checkSource(), p = ck.product;
+    const own = p ? (p.desc ? Analysis.manualTags({ desc: p.desc, tags: p.tags, tv: p.tv, product: p }) : p.tags || []) : [];
+    const tags = new Set((src ? Analysis.manualTags(src) : []).concat(own));
+    return { desc: ck.desc, tags: [...tags], tv: 2, noTags: ((src && src.noTags) || []).filter(t => !own.includes(t)),
+      place: ck.place, portion: ck.portion };
+  }
+
+  function lastText(l) {
+    const dh = fmtDayHead(dayOf(l.ts)), day = dh.charAt(0).toLowerCase() + dh.slice(1) + (l.enzyme ? ', s enzýmom' : '');
+    if (l.sym) {
+      const h = (l.sym.ts - l.ts) / 3600e3;
+      return `Naposledy (${day}): o ${h < 1 ? Math.max(1, Math.round(h * 60)) + ' min' : Math.round(h) + ' h'} ${esc(l.sym.desc || 'ťažkosti')}${l.sym.severity ? ' ' + l.sym.severity + '/10' : ''}.`;
+    }
+    return `Naposledy (${day}): ${!l.ripe ? 'ešte sa čaká, či prídu ťažkosti' : l.sure ? 'bez ťažkostí' : 'o ťažkostiach v ten deň nič nie je zapísané'}.`;
+  }
+
+  function checkResultHtml() {
+    if (ck.desc.trim().length < 3) return '<p class="small muted ck-wait">Napíš jedlo alebo naskenuj obal. Odpoveď sa ukáže hneď.</p>';
+    const lim = ck.lim, ts = meta.test;
+    const r = Analysis.foodCheck(checkQuery(), entries, days, {
+      risk: riskTags(), findings: findings(), suspects: ck.sus, label: tagLabel,
+      limitG: lim ? lim.from : 0, testTag: ts && ts.tag, toH: meta.toH != null ? meta.toH : 6,
+    });
+    const isRisk = s => s.id.startsWith('tag:') && r.risk.includes(s.id.slice(4));
+    const why = [], add = (cls, t) => why.push(`<li class="${cls}">${t}</li>`);
+    const names = l => l.map(t => esc(tagLabel(t))).join(', ');
+    r.found.forEach(f => add(f.status === 'ok' ? 'good' : 'bad', `Tvoje zistenie: <b>${esc(f.text)}</b> ${FND_TXT[f.status]}.${f.note ? ' ' + esc(f.note) : ''}`));
+    if (r.risk.length) add('bad', `Pravdepodobne obsahuje tvoje intolerancie: <b>${names(r.risk)}</b>.${r.sus.some(isRisk) ? ' Podozrenie na to je aj v denníku.' : ''}`);
+    if (r.onTest) add('bad', `Toto máš počas testu vynechať: <b>${esc(ts.what)}</b>.`);
+    if (r.tags.includes('mliecne')) {
+      if (r.g == null) add('', 'Koľko je v tom laktózy, sa z názvu nedá odhadnúť.');
+      else if (r.g >= 0.1) add(r.overLimit ? 'bad' : '', `Laktóza: asi <b>${r.g < 3 ? num1(r.g) : Math.round(r.g)}\u00a0g</b>.${r.overLimit ? ` Ťažkostí ti pribúda od ${num1(lim.from)}\u00a0g.` : ''}`);
+    }
+    // samotné jedlo má nižšie presné čísla, intolerancia je spomenutá vyššie
+    r.sus.filter(s => !isRisk(s) && !(r.same.n && !s.id.includes(':'))).slice(0, 2)
+      .forEach(s => add('bad', `<b>${esc(s.name)}</b>: ${VERDICT_TXT[s.verdict].toLowerCase()} podľa denníka.`));
+    const h = (x, what) => `${what} ${x.n}×, ťažkosti prišli ${x.hit ? x.hit + '×' : 'ani raz'}.`;
+    if (r.same.n) add(r.same.hit ? 'bad' : 'good', h(r.same, 'Toto isté si jedla'));
+    if (r.same.last) add('', lastText(r.same.last));
+    if (r.within.n && !r.goodSame) add('', h(r.within, 'Spolu s iným jedlom to bolo'));
+    if (!r.same.last && !r.within.n) add('', 'V denníku to ešte nemáš.');
+    const tr = ((ck.product && ck.product.traces) || []);
+    if (tr.length) add('', `Na obale: môže obsahovať stopy (${esc(tr.join(', '))}).`);
+    if (!r.risk.length) {
+      add('', riskTags().length ? 'Z názvu nevidno nič z tvojich intolerancií. Zloženie si aj tak over, denník ho nemusí poznať celé.'
+        : 'Intolerancie nemáš nastavené. Pridáš ich v Nastaveniach.');
+    }
+    const [txt, ico, cls] = CK_TXT[r.level];
+    let out = `<div class="ck-res ck-${r.level}"><p class="verdict v-${cls}">${ic(ico)} ${txt}</p><ul class="why">${why.join('')}</ul></div>`;
+    if (r.level === 'bad' || r.level === 'care') {
+      const nowH = (Date.now() - parseDay(todayStr()).getTime()) / 3600e3;
+      const si = MEAL_SLOTS.findIndex(([, a, b]) => nowH < b), d = ck.desc.trim().toLowerCase();
+      const alt = safeMeals().filter(m => (si < 0 || m.slots[si] > 0) && m.desc.toLowerCase() !== d).slice(0, 3);
+      if (alt.length) out += grp('Toto ti sedelo', '<div class="chips">' + alt.map(m => `<button type="button" class="chip" data-act="eat-idea" data-idea="${esc(m.desc)}">${esc(m.desc)} <span class="tiny">${m.ok}×</span></button>`).join('') +
+        '</div><p class="tiny" style="margin:8px 0 0">Ťuknutím zapíšeš.</p>');
+    }
+    return out;
+  }
+
+  function refreshCheck() {
+    const el = $('#ck-out');
+    if (!el || !ck) return;
+    el.innerHTML = checkResultHtml();
+    $('#ck-log').disabled = !ck.desc.trim();
+  }
+
+  function renderCheck() {
+    const chips = (f, list) => `<div class="chips seg">${list.map(([v, l]) => `<button type="button" class="chip${ck[f] === v ? ' on' : ''}" data-act="ck-set" data-f="${f}" data-v="${v}">${l}</button>`).join('')}</div>`;
+    $('#check-sheet').innerHTML = `<div class="sheet-head"><h2>Môžem si to dať?</h2><button type="button" class="x" data-act="ck-close" aria-label="Zavrieť">✕</button></div>` +
+      grp('', `<div class="desc-row"><input type="text" id="ck-desc" class="big" value="${esc(ck.desc)}" placeholder="napr. pizza, kapučíno" autocomplete="off" enterkeyhint="done" aria-label="Čo si chceš dať">
+        <button type="button" class="star" data-act="ck-scan" aria-label="Skenovať čiarový kód">${ic('scan')}</button></div>`) +
+      grp('Koľko?', chips('portion', PORTION)) +
+      // miesto rozhoduje, len keď doma používa iné suroviny ako inde (napr. bezlaktózové mlieko)
+      ((meta.home || []).length ? grp('Odkiaľ?', chips('place', [['doma', 'z domu'], ['restauracia', 'inde']])) : '') +
+      `<div id="ck-out" aria-live="polite"></div>
+      <p class="tiny" style="margin:0 4px 12px">Vychádza len z názvu jedla a tvojich zápisov. Pri alergii rozhoduje zloženie na obale a lekár.</p>
+      <div class="savebar"><button type="button" class="btn primary" id="ck-log" data-act="ck-log">Dám si to, zapísať</button></div>`;
+    refreshCheck();
+  }
+
+  function openCheck() {
+    ck = { desc: '', portion: 'normalna', place: 'doma', product: null };
+    // stačí vypočítať raz pri otvorení, pri písaní sa už nemení
+    ck.sus = computeSuspects();
+    ck.lim = memo('lact', () => Analysis.lactoseStats(entries, days, {})).limit;
+    renderCheck();
+    openSheet('check-sheet');
+    const i = $('#ck-desc');
+    if (i) i.focus({ preventScroll: true });
+  }
+
+  // výrobok zo skenera; null = databáza ho nepozná
+  function checkProduct(p, code) {
+    closeSheet('scan-sheet');
+    if (!openSheets.includes('check-sheet')) return;
+    ck.product = p || { code };
+    ck.place = 'restauracia';   // balený výrobok: domáce náhrady preň neplatia
+    if (p) ck.desc = productName(p);
+    renderCheck();
+    if (!p) { toast('Výrobok v databáze nie je. Napíš jeho názov.'); $('#ck-desc').focus(); }
+  }
+
+  function logChecked() {
+    const c = ck, src = checkSource(), p = c.product;
+    if (!c.desc.trim()) return;
+    const q = checkQuery();
+    closeSheet('check-sheet');
+    openEntry();
+    Object.assign(draft, { desc: c.desc.trim(), tags: q.tags, noTags: q.noTags, portion: c.portion,
+      place: p ? 'kupovane' : src && src.place ? src.place : (meta.home || []).length && c.place === 'doma' ? 'doma' : null });
+    if (p) draft.product = productFields(p);
+    renderForm();
+  }
+
+  function checkCardHtml() {
+    return `<button type="button" class="card ck-open" data-act="check"><span class="fi sus">${ic('q')}</span><span><b>Môžem si to dať?</b><small>Over si jedlo skôr, než ho zješ</small></span><span class="chev">›</span></button>`;
+  }
   // ---------- Skenovanie balených výrobkov ----------
   const products = () => meta.products || {};
 
@@ -1548,6 +1684,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     if (!openSheets.includes('scan-sheet')) return;   // medzitým zavreté
     if (r.status === 'found') { applyProduct(r.product, false); return; }
     if (r.status === 'notfound') {
+      if (scanFor === 'check') { checkProduct(null, code); return; }
       draft.product = { code };
       if (!draft.place) draft.place = 'kupovane';
       closeSheet('scan-sheet');
@@ -1562,8 +1699,13 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         : 'Výrobok sa nepodarilo vyhľadať. Skús to znova.');
   }
 
+  const productName = p => (p.desc || [p.brand, p.name].filter((x, i, a) => x && !(i === 0 && a[1] && a[1].toLowerCase().includes(x.toLowerCase()))).join(' ')).trim();
+  const productFields = p => ({ code: p.code, name: p.name || '', brand: p.brand || '', quantity: p.quantity || '',
+    ingredients: p.ingredients || '', allergens: p.allergens || [], traces: p.traces || [] });
+
   function applyProduct(p, fromCache) {
-    const name = (p.desc || [p.brand, p.name].filter((x, i, a) => x && !(i === 0 && a[1] && a[1].toLowerCase().includes(x.toLowerCase()))).join(' ')).trim();
+    if (scanFor === 'check') { checkProduct(p); return; }
+    const name = productName(p);
     if (name) draft.desc = name;
     const tags = new Set(draft.tags);
     // výrobok zapamätaný staršou verziou: skupiny len z názvu sa rozpoznajú nanovo
@@ -1571,8 +1713,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     own.forEach(t => { if (TAGS.some(x => x[0] === t)) tags.add(t); });
     draft.tags = [...tags];
     draft.noTags = draft.noTags.filter(t => !tags.has(t));
-    draft.product = { code: p.code, name: p.name || '', brand: p.brand || '', quantity: p.quantity || '',
-      ingredients: p.ingredients || '', allergens: p.allergens || [], traces: p.traces || [] };
+    draft.product = productFields(p);
     if (!draft.place) draft.place = 'kupovane';
     closeSheet('scan-sheet');
     renderForm();
@@ -3792,6 +3933,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     ['today', 'Voda a káva', 'Jeden dielik vody je pohár, asi 0,25 l. Cieľ je 6 dielikov, teda 1,5 l. Ťuknutím na ＋ pridáš pohár vody alebo zapíšeš kávu (takú, akú piješ najčastejšie) s aktuálnym časom. Menej ako 5 pohárov (1,25 l) za deň sa vo vyhodnotení ráta ako málo pitia. Kávu môžeš upraviť ako každý iný záznam.'],
     ['today', 'Aký bol dnešný deň?', 'Spánok, menštruácia a pohyb raz za deň (pitie sa počíta v karte Voda a káva). Nepovinné, ale pomáha zistiť, či ťažkosti nesúvisia s dňom, nielen s jedlom.'],
     ['today', 'Na obed ti sedelo (čo si dať)', 'Pred raňajkami, obedom a večerou ukáže jedlá, ktoré si v túto dennú dobu jedla aspoň 2× a nemala si po nich ťažkosti. Jedlá s tvojimi intoleranciami sa nenavrhujú. Ťuknutím jedlo zapíšeš.'],
+    ['today', 'Môžem si to dať?', 'Napíš jedlo alebo naskenuj obal skôr, než ho zješ. Denník ukáže, či je v tom niečo z tvojich intolerancií, koľko je tam asi laktózy a ako ti po tom bolo doteraz. „Zatiaľ neviem“ neznamená, že je to bezpečné, len že o tom denník nič nevie.'],
     ['today', 'Deň bez ťažkostí', 'Ťukni večer, ak v ten deň nebolo nič. Je to rovnako dôležité ako zapisovať ťažkosti: bez toho denník nevie, či bol deň pokojný, alebo si len nezapisovala.'],
     ['today', 'Tvoj týždeň', 'V nedeľu večer až v utorok zhrnutie týždňa: koľko dní bolo s ťažkosťami v porovnaní s minulým týždňom a jedna rada. Krížikom ho skryješ.'],
     ['today', 'Zavádzanie (pruh hore)', 'Prebieha opätovné zavedenie: každý deň ti povie, akú porciu zjesť. Po zjedení ťukni „Zjedla som“ a sleduj ťažkosti. Viac v časti Súvislosti – Moje.'],
@@ -4202,7 +4344,17 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         renderForm();
         break;
       }
+      case 'check': openCheck(); break;
+      case 'ck-close': closeSheet('check-sheet'); break;
+      case 'ck-scan': scanFor = 'check'; openScan(); break;
+      case 'ck-log': logChecked(); break;
+      case 'ck-set':
+        ck[act.dataset.f] = act.dataset.v;
+        $$('.chip', act.parentNode).forEach(c => c.classList.toggle('on', c === act));
+        refreshCheck();
+        break;
       case 'eat-idea': {
+        if (openSheets.includes('check-sheet')) closeSheet('check-sheet');
         // návrh „Čo si dať“: formulár s týmto jedlom, skupinami a miestom z posledného zápisu
         const val = act.dataset.idea;
         openEntry();
@@ -4477,7 +4629,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         break;
       }
       case 'report': openReport(); break;
-      case 'scan': openScan(); break;
+      case 'scan': scanFor = 'entry'; openScan(); break;
       case 'scan-close': closeSheet('scan-sheet'); break;
       case 'scan-retry': $('#scan-sheet').innerHTML = scanBody('Namier kameru na čiarový kód a chvíľu ju drž pokojne.'); scanStart(); break;
       case 'scan-manual': {
@@ -4507,6 +4659,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       if (/[\r\n]/.test(t.value)) t.value = t.value.replace(/\s*[\r\n]+\s*/g, ' ');
       draft.desc = t.value; t.classList.remove('invalid'); growDesc(); refreshFoodExtras();
     }
+    else if (t.id === 'ck-desc') { ck.desc = t.value; if (!t.value.trim()) ck.product = null; $('#ck-log').disabled = !t.value.trim(); clearTimeout(ckTimer); ckTimer = setTimeout(refreshCheck, 180); }
     else if (t.id === 'f-note') draft.note = t.value;
     else if (t.id === 'f-amount') { draft.amount = t.value; refreshLactose(); }
     else if (t.id === 'q') {
