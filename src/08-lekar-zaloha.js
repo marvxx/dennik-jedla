@@ -250,14 +250,17 @@
     let data;
     try { data = JSON.parse(await file.text()); } catch (ex) { toast('Súbor sa nedá prečítať'); return; }
     if (!data || data.app !== 'dennik-jedla' || !Array.isArray(data.entries)) { toast('Toto nie je záloha denníka'); return; }
-    const valid = data.entries.filter(e => e && e.id && TYPES[e.type] && typeof e.ts === 'number');
-    const dayList = Array.isArray(data.days) ? data.days.filter(d => d && /^\d{4}-\d\d-\d\d$/.test(d.date)) : [];
-    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy.`)) return;
+    const valid = data.entries.map(Clean.entry).filter(Boolean);
+    const dayList = Array.isArray(data.days) ? data.days.map(Clean.day).filter(Boolean) : [];
+    const bad = data.entries.length - valid.length;
+    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?${bad ? `\n(${bad} poškodených sa vynechá)` : ''}\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy.`)) return;
     await DB.putMany('entries', valid);
     if (dayList.length) await DB.putMany('days', dayList);
     if (data.settings && typeof data.settings === 'object') {
       for (const k of ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'recipes', 'recurring', 'reintro', 'history', 'home']) {
-        if (data.settings[k] !== undefined && meta[k] === undefined) await setMeta(k, data.settings[k]);
+        if (data.settings[k] === undefined || meta[k] !== undefined) continue;
+        const v = Clean.setting(k, data.settings[k]);
+        if (v !== undefined) await setMeta(k, v);
       }
     }
     await load();
@@ -318,7 +321,7 @@
         ${srow('welcome', 'phone', 'food', 'Úvod znova', 'Krátke predstavenie denníka')}
       </div>
       <p class="foot" style="text-align:center">Denník jedla ${APP_VERSION} · funguje aj bez internetu</p>
-      <p class="foot" style="text-align:center">Záznamy ostávajú len v telefóne. Pri skenovaní sa do databázy Open Food Facts pošle iba číslo čiarového kódu.</p>`;
+      <p class="foot" style="text-align:center">Záznamy ostávajú len v telefóne. Pri skenovaní sa do databázy Open Food Facts pošle iba číslo čiarového kódu. Ak zapneš rozpis jedál cez AI, posiela sa jej text jedla, nič iné.</p>`;
   }
 
   function openInfo(kind) {
@@ -342,7 +345,7 @@
       const list = recurring();
       title = 'Pravidelné záznamy';
       body = grp('', list.length ? '<div class="fav-list">' + list.map(r => `<div class="fav-row"><span>${esc(r.desc)} <span class="tiny">${pad(r.h)}:${pad(r.m)}</span></span>
-          <button type="button" class="btn ghost small" data-act="rec-del" data-id="${r.id}" aria-label="Zrušiť">✕</button></div>`).join('') + '</div>'
+          <button type="button" class="btn ghost small" data-act="rec-del" data-id="${esc(r.id)}" aria-label="Zrušiť">✕</button></div>`).join('') + '</div>'
         : '<p class="small muted" style="margin:0">Pri zápise jedla alebo lieku zapni „Opakovať každý deň“. Napríklad ranná káva alebo večerné probiotiká.</p>');
     } else if (kind === 'rem') {
       title = 'Pripomienky';
@@ -380,7 +383,7 @@
           <button type="button" class="btn small primary" data-act="ct-add">Pridať</button></div>
         <p class="tiny" style="margin:8px 0 0">Aplikácia to slovo odteraz hľadá v popise jedla (aj v starších záznamoch) a ráta s ním vo vyhodnotení rovnako ako s ostatnými.</p>
         ${customTags().length ? '<div class="fav-list" style="margin-top:10px">' + customTags().map(c => `<div class="fav-row"><span>${esc(c.label)}</span>
-          <button type="button" class="btn ghost small" data-act="ct-del" data-id="${c.id}" aria-label="Zmazať">✕</button></div>`).join('') + '</div>' : ''}`) +
+          <button type="button" class="btn ghost small" data-act="ct-del" data-id="${esc(c.id)}" aria-label="Zmazať">✕</button></div>`).join('') + '</div>' : ''}`) +
       `<div class="savebar"><button type="button" class="btn primary" data-act="mini-close">Hotovo</button></div>`;
     if (!openSheets.includes('mini-sheet')) openSheet('mini-sheet');
   }

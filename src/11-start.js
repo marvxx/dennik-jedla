@@ -30,7 +30,15 @@
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (hadController && !reloaded && !openSheets.length) { reloaded = true; location.reload(); }
       });
-      navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW', err));
+      // iPhone nechá appku otvorenú celé dni: po návrate sa najviac raz za hodinu pozrie po novej verzii
+      let checked = Date.now();
+      navigator.serviceWorker.register('sw.js').then(reg => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible' || Date.now() - checked < 3600e3) return;
+          checked = Date.now();
+          reg.update().catch(() => {});
+        });
+      }).catch(err => console.warn('SW', err));
     }
   }
 

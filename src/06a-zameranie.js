@@ -32,6 +32,9 @@
     return opts;
   }
 
+  // strict = vyhodnotiť len dni, o ktorých niečo vieme; inak je nezapísaný deň dňom bez ťažkostí
+  const strictDays = (D, strict) => Object.defineProperty(D, '_strict', { value: strict, enumerable: false });
+
   // údaje a nastavenie výpočtu pre zameranie
   function focusData(f) {
     const fromH = meta.fromH != null ? meta.fromH : 0, toH = meta.toH != null ? meta.toH : 6, minN = meta.minN || 5;
@@ -41,6 +44,7 @@
       const k = f.slice(5);
       const has = e => (e.kinds || []).includes(k);
       const E = entries.filter(e => e.type !== 'symptom' || has(e));
+      const strict = Analysis.usesMarks(entries, days);
       const D = Object.assign({}, days);
       // deň s inými ťažkosťami je pre tento druh „bez ťažkostí“
       const withK = new Set(entries.filter(e => e.type === 'symptom' && has(e)).map(e => dayOf(e.ts)));
@@ -48,7 +52,7 @@
         const d = dayOf(e.ts);
         if (!withK.has(d)) D[d] = Object.assign({ date: d }, D[d], { noSymptoms: true });
       });
-      return { f, E, D, opts: base, out: outFor(f, toH) };
+      return { f, E, D: strictDays(D, strict), opts: base, out: outFor(f, toH) };
     }
     // stolica: riedka alebo tvrdá stolica ako „ťažkosti“
     const set = f === 'stool:loose' ? LOOSE : HARD;
@@ -62,7 +66,7 @@
       const d = dayOf(e.ts);
       if (!hitDays.has(d)) D[d] = Object.assign({ date: d }, D[d], { noSymptoms: true });
     });
-    return { f, E, D, opts: Object.assign({}, base, { fromH: 6, toH: 36 }), out: outFor(f, 36) };
+    return { f, E, D: strictDays(D, true), opts: Object.assign({}, base, { fromH: 6, toH: 36 }), out: outFor(f, 36) };
   }
 
   // výber zamerania nad výsledkami

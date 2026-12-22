@@ -12,7 +12,7 @@
     return memo('safeMeals', () => {
       const toH = meta.toH != null ? meta.toH : 6;
       const symTs = entries.filter(e => e.type === 'symptom').map(e => e.ts).sort((a, b) => a - b);
-      const ix = dayIndex();
+      const ix = dayIndex(), strict = Analysis.usesMarks(entries, days);
       const risk = riskTags();
       // je ťažkosť v okne (ts, ts + toH]? binárne vyhľadanie prvej ťažkosti po jedle
       const hitAfter = ts => {
@@ -25,7 +25,7 @@
         if (e.type !== 'food' || !e.desc || isCoffee(e)) continue;
         if (e.ts + toH * 3600e3 > Date.now()) continue;   // ešte sa čaká
         const d = dayOf(e.ts);
-        if (!ix.sev[d] && !(days[d] && days[d].noSymptoms)) continue;   // deň bez informácie o ťažkostiach
+        if (strict && !ix.sev[d] && !(days[d] && days[d].noSymptoms)) continue;   // deň bez informácie o ťažkostiach
         const k = e.desc.trim().toLowerCase();
         let m = M.get(k);
         if (!m) { m = { desc: e.desc.trim(), ok: 0, bad: 0, last: 0, slots: [0, 0, 0], risky: false }; M.set(k, m); }

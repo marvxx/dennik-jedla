@@ -42,10 +42,10 @@
     if (!e) return '';
     const mins = (Date.now() - e.ts) / 60000;
     const opts = Object.keys(DUR_MIN).filter(k => DUR_MIN[k] <= mins && k !== 'viac hodín');
-    return `<div class="banner nudge dur"><div><b>Ako je teraz?</b>Ťažkosti o ${fmtTime(e.ts)}${e.severity ? ' (' + e.severity + '/10)' : ''}. Ak prešli, ťukni, ako dlho trvali.</div>
-      <div class="nudge-btns">${opts.map(k => `<button type="button" class="btn small" data-act="dur-set" data-id="${e.id}" data-v="${k}">${k}</button>`).join('')}
-        <button type="button" class="btn small primary" data-act="dur-set" data-id="${e.id}" data-v="">Ešte trvá</button>
-        <button type="button" class="btn small ghost" data-act="dur-skip" data-id="${e.id}" aria-label="Nepýtať sa">✕</button></div></div>`;
+    return `<div class="banner nudge dur"><div><b>Ako je teraz?</b>Ťažkosti o ${fmtTime(e.ts)}${e.severity ? ' (' + esc(e.severity) + '/10)' : ''}. Ak prešli, ťukni, ako dlho trvali.</div>
+      <div class="nudge-btns">${opts.map(k => `<button type="button" class="btn small" data-act="dur-set" data-id="${esc(e.id)}" data-v="${k}">${k}</button>`).join('')}
+        <button type="button" class="btn small primary" data-act="dur-set" data-id="${esc(e.id)}" data-v="">Ešte trvá</button>
+        <button type="button" class="btn small ghost" data-act="dur-skip" data-id="${esc(e.id)}" aria-label="Nepýtať sa">✕</button></div></div>`;
   }
   async function setDuration(id, v) {
     const e = entries.find(x => x.id === id);

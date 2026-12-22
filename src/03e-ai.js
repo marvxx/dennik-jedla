@@ -71,13 +71,27 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       if (res.status === 429 || res.status >= 500) throw new AiError('AI je teraz zaneprázdnená. Skúsi sa to neskôr.', 'busy');
       throw new AiError('AI odmietla požiadavku (' + res.status + (msg ? ': ' + msg : '') + ').', 'other');
     }
-    if (!data || data.stop_reason === 'refusal') return [];
+    // odmietnutá, useknutá alebo nečitateľná odpoveď nie je „jedlo nemá suroviny“
+    if (!data || data.stop_reason !== 'end_turn') throw new AiError('AI nevrátila použiteľnú odpoveď. Skúsi sa to neskôr.', 'bad');
     const txt = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     try {
       const out = JSON.parse(txt);
-      return Array.isArray(out.dishes) ? out.dishes : [];
+      if (Array.isArray(out.dishes)) return out.dishes;
+    } catch (ex) { /* nižšie */ }
+    throw new AiError('AI nevrátila použiteľnú odpoveď. Skúsi sa to neskôr.', 'bad');
+  }
+
+  // Pri nečitateľnej odpovedi sa dávka rozdelí na polovice, aby jedno jedlo nepokazilo ostatné.
+  // Vráti { dishes, failed }: failed sú jedlá, na ktoré odpoveď neprišla.
+  async function aiAskSafe(lines, key) {
+    try {
+      return { dishes: await aiAsk(lines, key), failed: [] };
     } catch (ex) {
-      return [];
+      if (ex.kind !== 'bad') throw ex;
+      if (lines.length === 1) return { dishes: [], failed: lines };
+      const m = Math.ceil(lines.length / 2);
+      const a = await aiAskSafe(lines.slice(0, m), key), b = await aiAskSafe(lines.slice(m), key);
+      return { dishes: a.dishes.concat(b.dishes), failed: a.failed.concat(b.failed) };
     }
   }
 
@@ -109,9 +123,9 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     try {
       for (let i = 0; i < descs.length; i += AI_BATCH) {
         const batch = descs.slice(i, i + AI_BATCH);
-        let dishes;
+        let dishes, failed;
         try {
-          dishes = await aiAsk(batch, meta.aiKey);
+          ({ dishes, failed } = await aiAskSafe(batch, meta.aiKey));
         } catch (ex) {
           error = ex;
           break;
@@ -131,7 +145,15 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
           added.push(r);
         }
         await setMeta('recipes', list);
-        await setMeta('aiSeen', aiSeen().concat(batch.map(aiKeyOf)).slice(-3000));
+        // neúspešné jedlo sa skúsi pri ďalších spusteniach, najviac trikrát (aby zbytočne nemíňalo kredit)
+        const tries = Object.assign({}, meta.aiFail);
+        const later = new Set();
+        for (const k of failed.map(aiKeyOf)) {
+          tries[k] = (tries[k] || 0) + 1;
+          if (tries[k] < 3) later.add(k); else delete tries[k];
+        }
+        await setMeta('aiFail', tries);
+        await setMeta('aiSeen', aiSeen().concat(batch.map(aiKeyOf).filter(k => !later.has(k))).slice(-3000));
         Analysis.setRecipes(recipes());
       }
     } finally {

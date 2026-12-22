@@ -257,7 +257,7 @@
   function findingsHtml() {
     const list = findings();
     return `<div class="card"><h2>Moje zistenia</h2>` + (list.length
-      ? '<div class="dayrows flat">' + list.map(f => `<button type="button" class="dayrow fnd" data-fnd="${f.id}"><span>${FND_ICO[f.status]}</span>
+      ? '<div class="dayrows flat">' + list.map(f => `<button type="button" class="dayrow fnd" data-fnd="${esc(f.id)}"><span>${FND_ICO[f.status]}</span>
           <span><b>${esc(f.text)}</b>${f.note ? `<small>${esc(f.note)}</small>` : ''}</span><span></span><span class="chev">›</span></button>`).join('') + '</div>'
       : '<p class="small muted" style="margin:0 0 10px">Sem si zapíš, čo ste už potvrdili alebo vylúčili. Postupne z toho vznikne tvoj vlastný zoznam.</p>') +
       `<button type="button" class="btn small" data-act="fnd-new">＋ Pridať zistenie</button></div>`;

@@ -1,7 +1,8 @@
 # Denník jedla
 
 Jednoduchá webová aplikácia (PWA) na sledovanie jedla a tráviacich ťažkostí.
-Údaje sa ukladajú len v telefóne (IndexedDB), nič sa neodosiela na server.
+Záznamy sa ukladajú len v telefóne (IndexedDB), aplikácia nemá server. Von ide iba číslo čiarového kódu pri skenovaní
+(Open Food Facts) a text jedla, ak si používateľ zapne rozpis cez AI (Anthropic, vlastný API kľúč).
 
 Pri novej verzii zvýš číslo `CACHE` v `sw.js`.
 

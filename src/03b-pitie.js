@@ -46,7 +46,7 @@
     const desc = usualCoffee();
     const src = entries.filter(e => isCoffee(e) && e.desc.trim() === desc).sort((a, b) => b.ts - a.ts)[0];
     const e = { id: uid(), type: 'food', ts, desc, stress: null, mood: null, note: '', created: now, updated: now,
-      portion: (src && src.portion) || null, rushed: false, tags: (src && src.tags) || [], noTags: (src && src.noTags) || [],
+      portion: (src && src.portion) || null, rushed: false, tv: 2, tags: src ? Analysis.manualTags(src) : [], noTags: (src && src.noTags) || [],
       amount: '', product: null, place: (src && src.place) || null, enzyme: false };
     await DB.put('entries', e);
     entries.push(e);

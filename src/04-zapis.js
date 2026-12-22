@@ -69,7 +69,9 @@
     const name = (p.desc || [p.brand, p.name].filter((x, i, a) => x && !(i === 0 && a[1] && a[1].toLowerCase().includes(x.toLowerCase()))).join(' ')).trim();
     if (name) draft.desc = name;
     const tags = new Set(draft.tags);
-    (p.tags || []).forEach(t => { if (TAGS.some(x => x[0] === t)) tags.add(t); });
+    // výrobok zapamätaný staršou verziou: skupiny len z názvu sa rozpoznajú nanovo
+    const own = p.desc ? Analysis.manualTags({ desc: p.desc, tags: p.tags, tv: p.tv, product: p }) : p.tags || [];
+    own.forEach(t => { if (TAGS.some(x => x[0] === t)) tags.add(t); });
     draft.tags = [...tags];
     draft.noTags = draft.noTags.filter(t => !tags.has(t));
     draft.product = { code: p.code, name: p.name || '', brand: p.brand || '', quantity: p.quantity || '',
@@ -85,7 +87,7 @@
     const p = e.product;
     if (!p || !p.code) return;
     const all = Object.assign({}, products());
-    all[p.code] = Object.assign({}, p, { desc: e.desc, tags: e.tags || [] });
+    all[p.code] = Object.assign({}, p, { desc: e.desc, tags: e.tags || [], tv: 2 });
     await setMeta('products', all);
   }
 
@@ -156,7 +158,7 @@
       list = list.filter(f => f.desc.toLowerCase() !== d.toLowerCase());
       toast('Odobraté z obľúbených');
     } else {
-      list.unshift({ desc: d, tags: draft.tags.slice(), noTags: draft.noTags.slice(), place: draft.place, portion: draft.portion });
+      list.unshift({ desc: d, tv: 2, tags: draft.tags.slice(), noTags: draft.noTags.slice(), place: draft.place, portion: draft.portion });
       toast('Uložené medzi obľúbené ');
     }
     await setMeta('favorites', list.slice(0, 20));
@@ -170,7 +172,7 @@
     draft.desc = append ? cur + ', ' + desc : desc;
     if (draft.type === 'food' && src) {
       const tags = new Set(append ? draft.tags : []);
-      (src.tags || []).forEach(t => tags.add(t));
+      Analysis.manualTags(src).forEach(t => tags.add(t));
       draft.tags = [...tags];
       draft.noTags = append ? draft.noTags.concat(src.noTags || []) : (src.noTags || []).slice();
       if (src.place && (!append || !draft.place)) { draft.place = src.place; const g = $('.chips[data-field="place"]'); if (g) refreshGroup(g, draft.place); }
@@ -365,7 +367,7 @@
       created: old ? old.created : Date.now(), updated: Date.now(),
     };
     if (type === 'food') Object.assign(e, {
-      portion: d.portion, rushed: !!d.rushed, tags: effectiveTags(), noTags: d.noTags.slice(),
+      portion: d.portion, rushed: !!d.rushed, tags: d.tags.slice(), tv: 2, noTags: d.noTags.slice(),   // len ručne pridané, ostatné sa rozpoznajú z popisu
       amount: (d.amount || '').trim(), product: d.product || null,
       place: d.place, enzyme: !!d.enzyme,
     });
@@ -386,7 +388,7 @@
     if (type === 'food' || type === 'med') {
       const key = recKey(type, desc), dt = new Date(e.ts);
       const rest = recurring().filter(r => recKey(r.type, r.desc) !== key);
-      if (d.rec) await setMeta('recurring', rest.concat([{ id: uid(), type, desc, h: dt.getHours(), m: dt.getMinutes(), portion: e.portion || null, tags: e.tags || [], noTags: e.noTags || [] }]));
+      if (d.rec) await setMeta('recurring', rest.concat([{ id: uid(), type, desc, h: dt.getHours(), m: dt.getMinutes(), portion: e.portion || null, tv: 2, tags: e.tags || [], noTags: e.noTags || [] }]));
       else if (editingId && rest.length !== recurring().length) await setMeta('recurring', rest);
     }
     // ťažkosti v deň označený „bez ťažkostí“ → zrušiť označenie
@@ -448,7 +450,7 @@
     draft.desc = draft.desc || '';
     draft.note = draft.note || '';
     draft.duration = draft.duration || '';
-    draft.tags = draft.tags || [];
+    draft.tags = Analysis.manualTags(e).slice();
     draft.noTags = draft.noTags || [];
     draft.kinds = draft.kinds || [];
     draft.enzyme = !!draft.enzyme;

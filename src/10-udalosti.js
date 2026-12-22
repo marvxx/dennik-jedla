@@ -285,7 +285,7 @@
         const now = Date.now(), sched = atHour(todayStr(), r.h + r.m / 60);
         const ts = now - sched > 3 * 3600e3 ? sched : now;
         const e = { id: uid(), type: r.type, ts, desc: r.desc, stress: null, mood: null, note: '', created: now, updated: now };
-        if (r.type === 'food') Object.assign(e, { portion: r.portion || null, rushed: false, tags: r.tags || [], noTags: r.noTags || [], amount: '', product: null, place: null, enzyme: false });
+        if (r.type === 'food') Object.assign(e, { portion: r.portion || null, rushed: false, tv: 2, tags: Analysis.manualTags(r).slice(), noTags: r.noTags || [], amount: '', product: null, place: null, enzyme: false });
         await DB.put('entries', e);
         entries.push(e);
         flashId = e.id;
@@ -473,7 +473,7 @@
         if (!i || i.todayDose < 0) break;
         const now = Date.now(), r = JSON.parse(JSON.stringify(i.r));
         const e = { id: uid(), type: 'food', ts: now, desc: r.what, stress: null, mood: null, note: 'opätovné zavedenie, deň ' + (i.todayDose + 1),
-          created: now, updated: now, portion: RI_DOSES[i.todayDose][0], rushed: false, tags: r.tag ? [r.tag] : [], noTags: [], amount: '', product: null, place: 'doma', enzyme: false };
+          created: now, updated: now, portion: RI_DOSES[i.todayDose][0], rushed: false, tv: 2, tags: r.tag ? [r.tag] : [], noTags: [], amount: '', product: null, place: 'doma', enzyme: false };
         await DB.put('entries', e);
         entries.push(e);
         r.doses[i.todayDose] = { ts: now, id: e.id };

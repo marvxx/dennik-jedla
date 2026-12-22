@@ -6,7 +6,7 @@
     const steps = [
       `<div class="wl-ico">${ic('food')}</div><h2>Vitaj v Denníku jedla</h2>
         <p>Zapisuješ, čo ješ a kedy ťa trápi brucho. Denník potom sám hľadá, po čom sú ťažkosti častejšie a po čom je pokoj.</p>
-        <p class="muted">Všetko ostáva len v tomto telefóne. Nič sa nikam neposiela.</p>`,
+        <p class="muted">Tvoje záznamy ostávajú len v tomto telefóne. Von ide iba číslo čiarového kódu pri skenovaní a text jedla, ak si sama zapneš rozpis cez AI.</p>`,
       `<div class="wl-ico">${ic('check')}</div><h2>Čo zapisovať</h2>
         <ul class="why wl-list"><li><b>Jedlo a pitie</b> tlačidlom ＋ dole, čo najskôr po jedle.</li>
           <li><b>Ťažkosti</b> hneď, keď prídu. Stačí ťuknúť na číslo 1 až 10 na obrazovke Dnes.</li>

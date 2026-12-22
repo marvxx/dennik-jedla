@@ -8,7 +8,7 @@
   // Slová, ktoré nie sú jedlo (po odstránení diakritiky)
   const STOP = new Set([
     'so', 'aj', 'zo', 'na', 'vo', 'do', 'bez', 'ku', 'po', 'pre', 'za', 'pri', 'od', 'ako', 'alebo',
-    'ale', 'len', 'iba', 'asi', 'velmi', 'trochu', 'trosku', 'kus', 'kusok', 'kusky', 'malo', 'vela',
+    'ale', 'ani', 'len', 'iba', 'asi', 'velmi', 'trochu', 'trosku', 'kus', 'kusok', 'kusky', 'malo', 'vela',
     'pol', 'jeden', 'jedna', 'jedno', 'jednu', 'dva', 'dve', 'tri', 'styri', 'lyzica', 'lyzicka',
     'lyzicky', 'lyzice', 'platok', 'platky', 'hrncek', 'pohar', 'poharik', 'miska', 'misku', 'tanier',
     'porcia', 'porciu', 'cely', 'cela', 'cele', 'celu', 'male', 'maly', 'mala', 'velky', 'velka',
@@ -34,18 +34,69 @@
     return n;
   }
 
-  /** Vráti zoznam [kľúč, pôvodné slovo] z popisu jedla. */
+  /** Vráti zoznam [kľúč, pôvodné slovo] z popisu jedla (bez toho, čo v jedle nebolo: „bez cibule“). */
   function tokenize(desc) {
     const out = new Map();
-    for (const w of String(desc || '').toLowerCase().split(/[^\p{L}]+/u)) {
-      if (!w) continue;
-      const n = norm(w);
-      if (n.length < 3 || STOP.has(n)) continue;
-      const k = stem(n);
-      if (!out.has(k)) out.set(k, w);
-    }
+    for (const x of words(desc)) if (x.k && !out.has(x.k)) out.set(x.k, x.w);
     return [...out.entries()];
   }
+
+  // „bez cibule“, „bez kravského mlieka“, „bez cibule a cesnaku“: poradie slov, ktoré v jedle NEBOLI.
+  // Za „a“ sa pokračuje len pri jasnom 2. páde, aby „bez cibule a syr“ nezmazalo syr.
+  const ADJ_GEN = /(eho|ej|ych)$/;
+  const GEN_NEXT = new Set(['cibule', 'cesnaku', 'mlieka', 'masla', 'syra', 'smotany', 'lepku', 'laktozy', 'muky', 'cukru',
+    'kofeinu', 'vajec', 'vajicka', 'vajicok', 'drozdia', 'soje', 'orechov', 'strukovin', 'medu', 'alkoholu', 'koreniny', 'korenia']);
+  function negated(ns) {
+    const out = new Set();
+    for (let i = 0; i < ns.length; i++) {
+      if (ns[i] !== 'bez') continue;
+      let j = i + 1;
+      while (j < ns.length) {
+        if (ADJ_GEN.test(ns[j]) && j + 1 < ns.length && !PREPS.has(ns[j + 1])) out.add(j++);   // prídavné meno
+        if (ns[j] === 'a' || PREPS.has(ns[j])) break;
+        out.add(j);
+        if ((ns[j + 1] === 'ani' || ns[j + 1] === 'alebo') && j + 2 < ns.length) j += 2;
+        else if ((ns[j + 1] === 'a' || ns[j + 1] === 'aj') && GEN_NEXT.has(ns[j + 2])) j += 2;
+        else break;
+      }
+    }
+    return out;
+  }
+
+  // Rastlinné náhrady: „ovsené mlieko“, „káva s mandľovým mliekom“, „vegánsky syr“, „arašidové maslo“.
+  // Pri jogurte a zmrzline môže byť mandľa či kokos len príchuť, preto tam platí iba sójové, rastlinné a vegánske.
+  const PLANT_ALL = /^(sojov|rastlinn|vegan)/;
+  const PLANT_MILK = /^(mandlov|ovsen|kokosov|ryzov|orechov|lieskov|kesu|konopn|spaldov|pohankov|hrachov)/;
+  const NUT_BUTTER = /^(arasid|mandlov|orechov|lieskov|kesu|kokosov|kakaov|sezam|pistaci)/;
+  const MILKY = /^(mliek|smotan|slahack|latte|cappuc|kapucin)/;
+  const MILK_DRINK = /^(latte|cappuc|kapucin|kakao|puding|smoothie|milkshake)/;
+  const DAIRY = /^(mliek|smotan|slahack|syr|jogurt|tvaroh|masl|zmrzlin|puding|latte|cappuc|kapucin|kefir|parmez|mozzarel|feta|skyr)/;
+  const FILL = /^(bio|barist|nesladen|sladen)/;
+  /** Poradie slov, ktoré vyzerajú ako mliečne, ale sú rastlinné. */
+  function plantWords(ns) {
+    const out = new Set();
+    ns.forEach((n, i) => {
+      const all = PLANT_ALL.test(n), milk = all || PLANT_MILK.test(n), nut = NUT_BUTTER.test(n);
+      if (!milk && !nut) return;
+      const j = FILL.test(ns[i + 1] || '') ? i + 2 : i + 1;
+      const fits = w => !!w && (all ? DAIRY.test(w) : (milk && MILKY.test(w)) || (nut && /^masl/.test(w)));
+      let hit = -1;
+      if (fits(ns[j])) hit = j;
+      // „mlieko ovsené“: prídavné meno až za slovom, len na konci alebo pred predložkou
+      else if (i && fits(ns[i - 1]) && (i + 1 === ns.length || PREPS.has(ns[i + 1]))) hit = i - 1;
+      if (hit < 0) return;
+      out.add(hit);
+      if (/^kakaov/.test(n)) out.add(i);
+      // „latte s mandľovým mliekom“, „kakao z ovseného mlieka“
+      if (/^mliek/.test(ns[hit]) && i >= 2 && PREPS.has(ns[i - 1]) && ns[i - 1] !== 'bez' && MILK_DRINK.test(ns[i - 2])) out.add(i - 2);
+    });
+    return out;
+  }
+  // Ryžové, kukuričné a strukovinové cestoviny či múka sú bez lepku
+  const GF_ADJ = /^(ryzov|kukuricn|pohankov|cicerov|sosovicov|hrachov|konjakov)/;
+  const GF_NOUN = /^(cestovin|spaget|makaron|noky|muk|chlebik|krupic)/;
+  // Slová, ktoré sa len podobne začínajú
+  const NOT_TAG = { fruktoza: /^mangold/, kava: /^kaviar/, surova: /^kelim/ };
 
   // Základné tvary bežných potravín, aby výsledok nebol „mliekom“, ale „mlieko“.
   // Prvé slovo v skupine je základný tvar, ďalšie sú tvary, ktoré sa skracujú inak.
@@ -70,6 +121,8 @@
       const forms = grp.split('|');
       forms.forEach(f => { const k = stem(norm(f)); if (!BASE[k]) BASE[k] = forms[0]; });
     });
+  const PLANT_KEY = 'rastlinnemlieko';
+  BASE[PLANT_KEY] = 'rastlinné mlieko';
   const PREPS = new Set(['s', 'so', 'z', 'zo', 'na', 'v', 'vo', 'bez', 'do', 'k', 'ku', 'po', 'pre', 'pri', 'od', 'za']);
 
   // Slová popisu v poradí; k = kľúč plnovýznamového slova, prep = predložka pred ním
@@ -89,9 +142,13 @@
     for (const w of String(desc || '').toLowerCase().split(/[^\p{L}]+/u)) {
       if (!w) continue;
       const n = norm(w);
-      out.push({ w, k: n.length >= 3 && !STOP.has(n) ? stem(n) : null, prep: PREPS.has(prev) ? prev : '' });
+      out.push({ w, n, k: n.length >= 3 && !STOP.has(n) ? stem(n) : null, prep: PREPS.has(prev) ? prev : '' });
       prev = n;
     }
+    const ns = out.map(x => x.n);
+    negated(ns).forEach(i => { out[i].k = null; });
+    // rastlinné mlieko sa vo výsledkoch nemieša s kravským
+    plantWords(ns).forEach(i => { if (out[i].k && /^mliek/.test(ns[i])) out[i].k = PLANT_KEY; });
     return out;
   }
   // Prídavné meno (napr. „pečenej“, „volské“) samo nič nepovie, ukáže sa so slovom za ním
@@ -133,7 +190,7 @@
       'piroh', 'palacink', 'bagel', 'croiss', 'kroas', 'tortil', 'susienk', 'kolac', 'buchti', 'buchty', 'buchta', 'tort',
       'keks', 'oblat', 'muffin', 'zavin', 'strudl', 'psen', 'jacmen', 'pivo', 'piva', 'langos', 'rezen', 'struhank',
       'baget', 'kuskus', 'bulgur', 'lasagn', 'noky', 'gnocch', 'vianock', 'loks', 'krekr', 'toast', 'sendvic',
-      'burger', 'hamburg', 'wrap', 'donut', 'sisk', 'babovk', 'lievan', 'vafl', 'cereal', 'musli'],
+      'burger', 'hamburg', 'zeml', 'wrap', 'donut', 'sisk', 'babovk', 'lievan', 'vafl', 'cereal', 'musli'],
     fruktoza: ['jablk', 'hrusk', '=med', '=medu', '=medom', 'mango', 'mang', 'melon', 'hrozn', 'ceresn', 'visn', 'datl',
       'figy', 'figa', 'agav', 'dzus', 'mostik', 'kompot', 'sirup', 'susen', 'hrozien'],
     kvasnice: ['drozd', 'kysnut', 'kvasnic', 'chlieb', 'chleb', 'rozok', 'rozk', 'pecivo', 'baget', 'zeml', 'vianock',
@@ -174,9 +231,18 @@
     const d = norm(String(desc || '').toLowerCase());
     return RECIPES.filter(r => r.n && d.includes(r.n));
   }
-  function expand(desc) {
+  // Suroviny z Mojich jedál bez toho, čo je v zázname vylúčené („segedín bez smotany“)
+  function recipeIng(desc) {
     const r = recipeOf(desc);
-    return r.length ? desc + ', ' + r.map(x => x.ing).join(', ') : String(desc || '');
+    if (!r.length) return '';
+    const ns = words(desc).map(x => x.n);
+    const no = [...negated(ns)].map(i => ns[i]).filter(n => n.length >= 3).map(stem);
+    const parts = r.map(x => x.ing).join(', ').split(',').map(x => x.trim()).filter(Boolean);
+    return parts.filter(p => !no.length || !words(p).some(x => no.includes(stem(x.n)))).join(', ');
+  }
+  function expand(desc) {
+    const ing = recipeIng(desc);
+    return ing ? desc + ', ' + ing : String(desc || '');
   }
 
   // Z názvu („paradajky, paprika“) urobí začiatky slov na rozpoznávanie
@@ -209,7 +275,7 @@
     }
     const out = [];
     for (const w of key.toLowerCase().split(/[^\p{L}]+/u)) {
-      if (w.length < 2) continue;
+      if (!w) continue;   // aj jednopísmenové „a“, „s“ (treba ich pri „bez cibule a cesnaku“)
       const n = norm(w);
       const tags = [];
       for (const [tag, keys] of TAG_KEYS) {
@@ -263,6 +329,11 @@
         if (j >= 0) { ws[j].tags.delete(m.group); if (m.add) ws[j].tags.add(m.add); }
       }
     }
+    const ns = ws.map(w => w.n);
+    ws.forEach(w => { for (const t in NOT_TAG) if (NOT_TAG[t].test(w.n)) w.tags.delete(t); });
+    plantWords(ns).forEach(i => { ws[i].tags.delete('mliecne'); });
+    ns.forEach((n, i) => { if (GF_ADJ.test(n) && GF_NOUN.test(ns[i + 1] || '')) { ws[i + 1].tags.delete('lepok'); ws[i + 1].tags.delete('kvasnice'); } });
+    negated(ns).forEach(i => ws[i].tags.clear());
     if (home) {
       for (const k of HOME) {
         const r = HOME_RULES[k];
@@ -282,21 +353,38 @@
 
   function detectTags(desc) { return [...scan(desc, false).tags]; }
 
+  /** Skupiny, ktoré používateľka naozaj pridala (alebo sú z čiarového kódu). Do verzie 4.2 sa k nim ukladali
+      aj automaticky rozpoznané, takže chyba v rozpoznaní ostala v zázname natrvalo. Pri starých záznamoch
+      (bez tv: 2) sa preto vynechá všetko, čo vtedajší slovník našiel v texte; dnešný si to rozpozná nanovo. */
+  function manualTags(e) {
+    const tags = (e && e.tags) || [];
+    if (!tags.length || e.tv === 2) return tags;
+    const old = new Set();
+    const full = [e.desc || ''].concat(recipeOf(e.desc).map(x => x.ing)).join(', ');
+    scanRaw(full).forEach(([, t]) => t.forEach(x => old.add(x)));
+    if (old.has('mliecne')) old.add('bezlakt');
+    // alergény z obalu platia vždy
+    const al = (e.product && e.product.allergens) || [];
+    if (al.includes('mlieko')) old.delete('mliecne');
+    if (al.includes('lepok')) old.delete('lepok');
+    return tags.filter(t => !old.has(t));
+  }
+
   /** Skupiny jedla = ručne označené + rozpoznané z popisu a z Mojich jedál – ručne vypnuté.
       Čo je napísané v zázname, má prednosť pred receptom („segedín s bezlaktózovou smotanou“). */
   function mealTags(e) {
     const home = HOME.length > 0 && (!e.place || e.place === 'doma');
     const own = scan(e.desc, home);
     const s = new Set(own.tags);
-    const rec = recipeOf(e.desc);
-    if (rec.length) {
-      for (const t of scan(rec.map(x => x.ing).join(', '), home).tags) {
+    const ing = recipeIng(e.desc);
+    if (ing) {
+      for (const t of scan(ing, home).tags) {
         const m = MODS.find(x => x.group === t && own.used.has(x));
         if (!m) s.add(t);
         else if (m.add) s.add(m.add);
       }
     }
-    (e.tags || []).forEach(t => s.add(t));
+    manualTags(e).forEach(t => s.add(t));
     (e.noTags || []).forEach(t => s.delete(t));
     // zmazaná vlastná skupina sa už neráta
     return [...s].filter(t => !t.startsWith('c_') || TAG_WORDS[t]);
@@ -306,6 +394,22 @@
   function localDate(ts) {
     const d = new Date(ts - 4 * HOUR);
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  /** Dá sa označeniu „Deň bez ťažkostí“ veriť? Áno, keď je označená aspoň polovica dní bez zapísaných ťažkostí.
+      Pri občasnom označení by sa inak zahodili takmer všetky dobré dni a výsledok by sa skreslil.
+      Zameranie na jeden druh ťažkostí určuje odpoveď samo (days._strict). */
+  function usesMarks(entries, days) {
+    if (days && typeof days._strict === 'boolean') return days._strict;
+    const today = localDate(Date.now()), sym = new Set(), food = new Set();
+    entries.forEach(e => { if (e.type === 'symptom') sym.add(localDate(e.ts)); else if (e.type === 'food') food.add(localDate(e.ts)); });
+    let marked = 0, open = 0;
+    for (const d of new Set([...food, ...Object.keys(days || {})])) {
+      if (sym.has(d)) continue;
+      if (days && days[d] && days[d].noSymptoms) marked++;
+      else if (food.has(d) && d !== today) open++;   // dnešok sa ešte neskončil
+    }
+    return marked > 0 && marked >= open;
   }
 
   function summarize(key, label, withN, withHit, totalN, totalHit, group) {
@@ -378,7 +482,7 @@
     const riskTags = opts && opts.riskTags && opts.riskTags.length ? opts.riskTags : null;
     const symDays = new Set(entries.filter(e => e.type === 'symptom').map(e => localDate(e.ts)));
     // Ak sa používa „Dnes bez ťažkostí“, vyhodnocujú sa len dni, kde vieme, či ťažkosti boli
-    const usesNoSym = Object.values(days).some(v => v && v.noSymptoms);
+    const usesNoSym = usesMarks(entries, days);
     const dayKnown = d => symDays.has(d) || !!(days[d] && days[d].noSymptoms);
     let skipped = 0;
     // Len jedlá, ktorých časové okno už uplynulo
@@ -678,7 +782,7 @@
       if (e.type === 'symptom') sev[d] = Math.max(sev[d] || 0, e.severity || 1);
       if (e.type === 'food') (foods[d] = foods[d] || []).push(e);
     }
-    const usesNoSym = Object.values(days).some(v => v && v.noSymptoms);
+    const usesNoSym = usesMarks(entries, days);
     const worst = Object.keys(sev).filter(d => foods[d]).sort((a, b) => sev[b] - sev[a] || (a < b ? 1 : -1)).slice(0, 3);
     const best = Object.keys(foods).filter(d => !sev[d] && (usesNoSym ? days[d] && days[d].noSymptoms : foods[d].length >= 2))
       .sort().reverse().slice(0, 3);
@@ -719,7 +823,7 @@
     if (!test) return null;
     const sym = entries.filter(e => e.type === 'symptom').sort((a, b) => a.ts - b.ts);
     const symDays = new Set(sym.map(e => localDate(e.ts)));
-    const usesNoSym = Object.values(days).some(v => v && v.noSymptoms);
+    const usesNoSym = usesMarks(entries, days);
     const known = d => !usesNoSym || symDays.has(d) || !!(days[d] && days[d].noSymptoms);
     const firstAfter = ts => {
       let lo = 0, hi = sym.length;
@@ -762,7 +866,7 @@
     const today = localDate(now);
     const sym = entries.filter(e => e.type === 'symptom').sort((a, b) => a.ts - b.ts);
     const symDays = new Set(sym.map(e => localDate(e.ts)));
-    const usesNoSym = Object.values(days).some(v => v && v.noSymptoms);
+    const usesNoSym = usesMarks(entries, days);
     const logged = new Set(entries.map(e => localDate(e.ts)));
     const known = d => d < today && (symDays.has(d) || (usesNoSym ? !!(days[d] && days[d].noSymptoms) : logged.has(d)));
     const allDays = [...new Set(entries.map(e => localDate(e.ts)).concat(Object.keys(days)))].sort();
@@ -799,7 +903,7 @@
     return out.sort((a, b) => b.uses - a.uses);
   }
 
-  const api = { fisherP, analyze, bestWorst, evidence, medEffects, matcher, cyclePhases, setRecipes, recipeOf, expand, setCustomTags, setHome, wordsFor, tokenize, stem, norm, localDate, detectTags, mealTags, BASE };
+  const api = { usesMarks, manualTags, fisherP, analyze, bestWorst, evidence, medEffects, matcher, cyclePhases, setRecipes, recipeOf, expand, setCustomTags, setHome, wordsFor, tokenize, stem, norm, localDate, detectTags, mealTags, BASE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Analysis = api;
 })(typeof window !== 'undefined' ? window : globalThis);

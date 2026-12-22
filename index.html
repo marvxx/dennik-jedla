@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Stránka smie spúšťať len vlastné súbory a spájať sa len s týmito dvoma službami -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' blob: https://api.anthropic.com https://world.openfoodfacts.org; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Denník jedla</title>
   <meta name="description" content="Jednoduchý denník jedla a tráviacich ťažkostí. Údaje zostávajú len v telefóne.">
   <meta name="theme-color" content="#edf2f1" media="(prefers-color-scheme: light)">

@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '4.2';
+  const APP_VERSION = '4.3';
 
   // Vzhľad: automaticky podľa telefónu, alebo ručne svetlý/tmavý (pamätá si ho tento prehliadač)
   const THEME_BG = { light: '#edf2f1', dark: '#0d1719' };
@@ -314,6 +314,67 @@
     };
   })();
 
+  // ---------- Kontrola údajov zo zálohy ----------
+  // Záloha je obyčajný súbor, ktorý mohol niekto upraviť. Každé pole preto musí mať správny typ,
+  // inak by sa cudzí text mohol dostať do stránky ako kód alebo zhodiť vykreslenie.
+  const Clean = (() => {
+    const ID = /^[\w.:-]{1,80}$/;
+    const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+    const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
+    const text = v => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+    const code = v => (typeof v === 'string' && /^[\w-]{1,60}$/.test(v) ? v : null);
+    const codes = v => (Array.isArray(v) ? v.filter(x => code(x)) : []);
+    const texts = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : []);
+    const FIELD = {
+      id: v => (typeof v === 'string' && ID.test(v) ? v : null),
+      desc: text, note: text, amount: text, duration: text, name: text, brand: text, quantity: text, ingredients: text, ingLang: text,
+      label: text, text, what: text,
+      ts: num, created: num, updated: num, durAsk: num, severity: num, stress: num, mood: num, h: num, m: num, tv: num, start: num,
+      glasses: num, fromH: num, toH: num, minN: num,
+      portion: code, place: code, location: code, stool: code, tag: code, status: code, sleep: code, activity: code, water: code,
+      tags: codes, noTags: codes, intol: codes, home: codes,
+      kinds: texts, allergens: texts, traces: texts, words: texts,
+    };
+    const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    // prejde celú štruktúru; známe polia skontroluje podľa typu
+    function deep(v, lvl) {
+      if (lvl > 6) return null;
+      if (Array.isArray(v)) return v.map(x => deep(x, lvl + 1)).filter(x => x !== null);
+      if (isObj(v)) {
+        const o = {};
+        for (const k of Object.keys(v)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+          o[k] = has(FIELD, k) ? FIELD[k](v[k]) : deep(v[k], lvl + 1);
+        }
+        return 'id' in o && o.id === null ? null : o;
+      }
+      return ['string', 'number', 'boolean'].includes(typeof v) ? v : null;
+    }
+    function entry(e) {
+      if (!isObj(e) || !has(TYPES, e.type) || num(e.ts) === null || !FIELD.id(e.id)) return null;
+      const o = deep(e, 0);
+      if (o) { o.type = e.type; o.product = isObj(o.product) ? o.product : null; }
+      return o;
+    }
+    function day(d) {
+      if (!isObj(d) || !/^\d{4}-\d\d-\d\d$/.test(d.date)) return null;
+      return deep(d, 0);
+    }
+    // čo má byť zoznam, čo objekt a čo číslo
+    const SHAPE = { products: isObj, reintro: isObj, test: isObj, customTags: Array.isArray, intol: Array.isArray, favorites: Array.isArray,
+      findings: Array.isArray, recipes: Array.isArray, recurring: Array.isArray, history: Array.isArray, home: Array.isArray,
+      fromH: isFinite, toH: isFinite, minN: isFinite };
+    function setting(k, v) {
+      if (v == null || !has(SHAPE, k) || !SHAPE[k](v)) return undefined;
+      const o = has(FIELD, k) ? FIELD[k](v) : deep(v, 0);
+      if (k === 'customTags') return o.filter(c => isObj(c) && /^c_[\w-]+$/.test(c.id || ''));
+      if (k === 'recurring') return o.filter(r => isObj(r) && r.id && has(TYPES, r.type) && r.h != null && r.m != null);
+      if (k === 'reintro' && !(Array.isArray(o.doses) && o.doses.length === 3 && o.start != null)) return undefined;
+      if (k === 'test' && (o.start == null || num(o.days) === null)) return undefined;
+      return o === null ? undefined : o;
+    }
+    return { entry, day, setting };
+  })();
   // ---------- Stav ----------
   let entries = [];
   let days = {};
@@ -746,8 +807,8 @@
   }
 
   function entryRow(e) {
-    const sev = e.type === 'symptom' && e.severity ? ` <span class="sev-pill" style="background:${sevColor(e.severity)}">${e.severity}/10</span>` : '';
-    return `<div role="button" tabindex="0" class="entry ${e.type}${e.id === flashId ? ' flash' : ''}" data-id="${e.id}">
+    const sev = e.type === 'symptom' && e.severity ? ` <span class="sev-pill" style="background:${sevColor(e.severity)}">${esc(e.severity)}/10</span>` : '';
+    return `<div role="button" tabindex="0" class="entry ${e.type}${e.id === flashId ? ' flash' : ''}" data-id="${esc(e.id)}">
       <span class="time">${fmtTime(e.ts)}</span><span class="node"></span>
       <span class="ecard"><span class="desc">${e.type === 'food' ? '' : `<span class="tico ${e.type}">${TYPES[e.type].ico}</span> `}${esc(e.desc)}${sev}</span>${metaText(e)}${
         e.type === 'symptom' ? `<button type="button" class="trace-in" data-trace="${e.id}">Čo predchádzalo? ›</button>` : ''}</span></div>`;
@@ -858,7 +919,7 @@
       const due = recurring().filter(r => !todayKeys.has(recKey(r.type, r.desc)) && now >= atHour(d, r.h + r.m / 60) - 30 * 60e3);
       if (due.length) {
         h += `<div class="qz-part"><h3>Pravidelné <span class="tiny">ťuknutím zapíšeš</span></h3><div class="chips">` + due.map(r =>
-          `<button type="button" class="chip rec" data-act="rec-log" data-id="${r.id}"><span class="tico ${r.type}">${TYPES[r.type].ico}</span> ${esc(r.desc)} <span class="tiny">${pad(r.h)}:${pad(r.m)}</span></button>`).join('') +
+          `<button type="button" class="chip rec" data-act="rec-log" data-id="${esc(r.id)}"><span class="tico ${r.type}">${TYPES[r.type].ico}</span> ${esc(r.desc)} <span class="tiny">${pad(r.h)}:${pad(r.m)}</span></button>`).join('') +
           '</div></div>';
       }
     }
@@ -975,7 +1036,7 @@
     const desc = usualCoffee();
     const src = entries.filter(e => isCoffee(e) && e.desc.trim() === desc).sort((a, b) => b.ts - a.ts)[0];
     const e = { id: uid(), type: 'food', ts, desc, stress: null, mood: null, note: '', created: now, updated: now,
-      portion: (src && src.portion) || null, rushed: false, tags: (src && src.tags) || [], noTags: (src && src.noTags) || [],
+      portion: (src && src.portion) || null, rushed: false, tv: 2, tags: src ? Analysis.manualTags(src) : [], noTags: (src && src.noTags) || [],
       amount: '', product: null, place: (src && src.place) || null, enzyme: false };
     await DB.put('entries', e);
     entries.push(e);
@@ -997,7 +1058,7 @@
     return memo('safeMeals', () => {
       const toH = meta.toH != null ? meta.toH : 6;
       const symTs = entries.filter(e => e.type === 'symptom').map(e => e.ts).sort((a, b) => a - b);
-      const ix = dayIndex();
+      const ix = dayIndex(), strict = Analysis.usesMarks(entries, days);
       const risk = riskTags();
       // je ťažkosť v okne (ts, ts + toH]? binárne vyhľadanie prvej ťažkosti po jedle
       const hitAfter = ts => {
@@ -1010,7 +1071,7 @@
         if (e.type !== 'food' || !e.desc || isCoffee(e)) continue;
         if (e.ts + toH * 3600e3 > Date.now()) continue;   // ešte sa čaká
         const d = dayOf(e.ts);
-        if (!ix.sev[d] && !(days[d] && days[d].noSymptoms)) continue;   // deň bez informácie o ťažkostiach
+        if (strict && !ix.sev[d] && !(days[d] && days[d].noSymptoms)) continue;   // deň bez informácie o ťažkostiach
         const k = e.desc.trim().toLowerCase();
         let m = M.get(k);
         if (!m) { m = { desc: e.desc.trim(), ok: 0, bad: 0, last: 0, slots: [0, 0, 0], risky: false }; M.set(k, m); }
@@ -1087,10 +1148,10 @@
     if (!e) return '';
     const mins = (Date.now() - e.ts) / 60000;
     const opts = Object.keys(DUR_MIN).filter(k => DUR_MIN[k] <= mins && k !== 'viac hodín');
-    return `<div class="banner nudge dur"><div><b>Ako je teraz?</b>Ťažkosti o ${fmtTime(e.ts)}${e.severity ? ' (' + e.severity + '/10)' : ''}. Ak prešli, ťukni, ako dlho trvali.</div>
-      <div class="nudge-btns">${opts.map(k => `<button type="button" class="btn small" data-act="dur-set" data-id="${e.id}" data-v="${k}">${k}</button>`).join('')}
-        <button type="button" class="btn small primary" data-act="dur-set" data-id="${e.id}" data-v="">Ešte trvá</button>
-        <button type="button" class="btn small ghost" data-act="dur-skip" data-id="${e.id}" aria-label="Nepýtať sa">✕</button></div></div>`;
+    return `<div class="banner nudge dur"><div><b>Ako je teraz?</b>Ťažkosti o ${fmtTime(e.ts)}${e.severity ? ' (' + esc(e.severity) + '/10)' : ''}. Ak prešli, ťukni, ako dlho trvali.</div>
+      <div class="nudge-btns">${opts.map(k => `<button type="button" class="btn small" data-act="dur-set" data-id="${esc(e.id)}" data-v="${k}">${k}</button>`).join('')}
+        <button type="button" class="btn small primary" data-act="dur-set" data-id="${esc(e.id)}" data-v="">Ešte trvá</button>
+        <button type="button" class="btn small ghost" data-act="dur-skip" data-id="${esc(e.id)}" aria-label="Nepýtať sa">✕</button></div></div>`;
   }
   async function setDuration(id, v) {
     const e = entries.find(x => x.id === id);
@@ -1229,13 +1290,27 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       if (res.status === 429 || res.status >= 500) throw new AiError('AI je teraz zaneprázdnená. Skúsi sa to neskôr.', 'busy');
       throw new AiError('AI odmietla požiadavku (' + res.status + (msg ? ': ' + msg : '') + ').', 'other');
     }
-    if (!data || data.stop_reason === 'refusal') return [];
+    // odmietnutá, useknutá alebo nečitateľná odpoveď nie je „jedlo nemá suroviny“
+    if (!data || data.stop_reason !== 'end_turn') throw new AiError('AI nevrátila použiteľnú odpoveď. Skúsi sa to neskôr.', 'bad');
     const txt = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     try {
       const out = JSON.parse(txt);
-      return Array.isArray(out.dishes) ? out.dishes : [];
+      if (Array.isArray(out.dishes)) return out.dishes;
+    } catch (ex) { /* nižšie */ }
+    throw new AiError('AI nevrátila použiteľnú odpoveď. Skúsi sa to neskôr.', 'bad');
+  }
+
+  // Pri nečitateľnej odpovedi sa dávka rozdelí na polovice, aby jedno jedlo nepokazilo ostatné.
+  // Vráti { dishes, failed }: failed sú jedlá, na ktoré odpoveď neprišla.
+  async function aiAskSafe(lines, key) {
+    try {
+      return { dishes: await aiAsk(lines, key), failed: [] };
     } catch (ex) {
-      return [];
+      if (ex.kind !== 'bad') throw ex;
+      if (lines.length === 1) return { dishes: [], failed: lines };
+      const m = Math.ceil(lines.length / 2);
+      const a = await aiAskSafe(lines.slice(0, m), key), b = await aiAskSafe(lines.slice(m), key);
+      return { dishes: a.dishes.concat(b.dishes), failed: a.failed.concat(b.failed) };
     }
   }
 
@@ -1267,9 +1342,9 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     try {
       for (let i = 0; i < descs.length; i += AI_BATCH) {
         const batch = descs.slice(i, i + AI_BATCH);
-        let dishes;
+        let dishes, failed;
         try {
-          dishes = await aiAsk(batch, meta.aiKey);
+          ({ dishes, failed } = await aiAskSafe(batch, meta.aiKey));
         } catch (ex) {
           error = ex;
           break;
@@ -1289,7 +1364,15 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
           added.push(r);
         }
         await setMeta('recipes', list);
-        await setMeta('aiSeen', aiSeen().concat(batch.map(aiKeyOf)).slice(-3000));
+        // neúspešné jedlo sa skúsi pri ďalších spusteniach, najviac trikrát (aby zbytočne nemíňalo kredit)
+        const tries = Object.assign({}, meta.aiFail);
+        const later = new Set();
+        for (const k of failed.map(aiKeyOf)) {
+          tries[k] = (tries[k] || 0) + 1;
+          if (tries[k] < 3) later.add(k); else delete tries[k];
+        }
+        await setMeta('aiFail', tries);
+        await setMeta('aiSeen', aiSeen().concat(batch.map(aiKeyOf).filter(k => !later.has(k))).slice(-3000));
         Analysis.setRecipes(recipes());
       }
     } finally {
@@ -1450,7 +1533,9 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const name = (p.desc || [p.brand, p.name].filter((x, i, a) => x && !(i === 0 && a[1] && a[1].toLowerCase().includes(x.toLowerCase()))).join(' ')).trim();
     if (name) draft.desc = name;
     const tags = new Set(draft.tags);
-    (p.tags || []).forEach(t => { if (TAGS.some(x => x[0] === t)) tags.add(t); });
+    // výrobok zapamätaný staršou verziou: skupiny len z názvu sa rozpoznajú nanovo
+    const own = p.desc ? Analysis.manualTags({ desc: p.desc, tags: p.tags, tv: p.tv, product: p }) : p.tags || [];
+    own.forEach(t => { if (TAGS.some(x => x[0] === t)) tags.add(t); });
     draft.tags = [...tags];
     draft.noTags = draft.noTags.filter(t => !tags.has(t));
     draft.product = { code: p.code, name: p.name || '', brand: p.brand || '', quantity: p.quantity || '',
@@ -1466,7 +1551,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const p = e.product;
     if (!p || !p.code) return;
     const all = Object.assign({}, products());
-    all[p.code] = Object.assign({}, p, { desc: e.desc, tags: e.tags || [] });
+    all[p.code] = Object.assign({}, p, { desc: e.desc, tags: e.tags || [], tv: 2 });
     await setMeta('products', all);
   }
 
@@ -1537,7 +1622,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       list = list.filter(f => f.desc.toLowerCase() !== d.toLowerCase());
       toast('Odobraté z obľúbených');
     } else {
-      list.unshift({ desc: d, tags: draft.tags.slice(), noTags: draft.noTags.slice(), place: draft.place, portion: draft.portion });
+      list.unshift({ desc: d, tv: 2, tags: draft.tags.slice(), noTags: draft.noTags.slice(), place: draft.place, portion: draft.portion });
       toast('Uložené medzi obľúbené ');
     }
     await setMeta('favorites', list.slice(0, 20));
@@ -1551,7 +1636,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     draft.desc = append ? cur + ', ' + desc : desc;
     if (draft.type === 'food' && src) {
       const tags = new Set(append ? draft.tags : []);
-      (src.tags || []).forEach(t => tags.add(t));
+      Analysis.manualTags(src).forEach(t => tags.add(t));
       draft.tags = [...tags];
       draft.noTags = append ? draft.noTags.concat(src.noTags || []) : (src.noTags || []).slice();
       if (src.place && (!append || !draft.place)) { draft.place = src.place; const g = $('.chips[data-field="place"]'); if (g) refreshGroup(g, draft.place); }
@@ -1746,7 +1831,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       created: old ? old.created : Date.now(), updated: Date.now(),
     };
     if (type === 'food') Object.assign(e, {
-      portion: d.portion, rushed: !!d.rushed, tags: effectiveTags(), noTags: d.noTags.slice(),
+      portion: d.portion, rushed: !!d.rushed, tags: d.tags.slice(), tv: 2, noTags: d.noTags.slice(),   // len ručne pridané, ostatné sa rozpoznajú z popisu
       amount: (d.amount || '').trim(), product: d.product || null,
       place: d.place, enzyme: !!d.enzyme,
     });
@@ -1767,7 +1852,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     if (type === 'food' || type === 'med') {
       const key = recKey(type, desc), dt = new Date(e.ts);
       const rest = recurring().filter(r => recKey(r.type, r.desc) !== key);
-      if (d.rec) await setMeta('recurring', rest.concat([{ id: uid(), type, desc, h: dt.getHours(), m: dt.getMinutes(), portion: e.portion || null, tags: e.tags || [], noTags: e.noTags || [] }]));
+      if (d.rec) await setMeta('recurring', rest.concat([{ id: uid(), type, desc, h: dt.getHours(), m: dt.getMinutes(), portion: e.portion || null, tv: 2, tags: e.tags || [], noTags: e.noTags || [] }]));
       else if (editingId && rest.length !== recurring().length) await setMeta('recurring', rest);
     }
     // ťažkosti v deň označený „bez ťažkostí“ → zrušiť označenie
@@ -1829,7 +1914,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     draft.desc = draft.desc || '';
     draft.note = draft.note || '';
     draft.duration = draft.duration || '';
-    draft.tags = draft.tags || [];
+    draft.tags = Analysis.manualTags(e).slice();
     draft.noTags = draft.noTags || [];
     draft.kinds = draft.kinds || [];
     draft.enzyme = !!draft.enzyme;
@@ -2319,7 +2404,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
   function findingsHtml() {
     const list = findings();
     return `<div class="card"><h2>Moje zistenia</h2>` + (list.length
-      ? '<div class="dayrows flat">' + list.map(f => `<button type="button" class="dayrow fnd" data-fnd="${f.id}"><span>${FND_ICO[f.status]}</span>
+      ? '<div class="dayrows flat">' + list.map(f => `<button type="button" class="dayrow fnd" data-fnd="${esc(f.id)}"><span>${FND_ICO[f.status]}</span>
           <span><b>${esc(f.text)}</b>${f.note ? `<small>${esc(f.note)}</small>` : ''}</span><span></span><span class="chev">›</span></button>`).join('') + '</div>'
       : '<p class="small muted" style="margin:0 0 10px">Sem si zapíš, čo ste už potvrdili alebo vylúčili. Postupne z toho vznikne tvoj vlastný zoznam.</p>') +
       `<button type="button" class="btn small" data-act="fnd-new">＋ Pridať zistenie</button></div>`;
@@ -2454,6 +2539,9 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     return opts;
   }
 
+  // strict = vyhodnotiť len dni, o ktorých niečo vieme; inak je nezapísaný deň dňom bez ťažkostí
+  const strictDays = (D, strict) => Object.defineProperty(D, '_strict', { value: strict, enumerable: false });
+
   // údaje a nastavenie výpočtu pre zameranie
   function focusData(f) {
     const fromH = meta.fromH != null ? meta.fromH : 0, toH = meta.toH != null ? meta.toH : 6, minN = meta.minN || 5;
@@ -2463,6 +2551,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       const k = f.slice(5);
       const has = e => (e.kinds || []).includes(k);
       const E = entries.filter(e => e.type !== 'symptom' || has(e));
+      const strict = Analysis.usesMarks(entries, days);
       const D = Object.assign({}, days);
       // deň s inými ťažkosťami je pre tento druh „bez ťažkostí“
       const withK = new Set(entries.filter(e => e.type === 'symptom' && has(e)).map(e => dayOf(e.ts)));
@@ -2470,7 +2559,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         const d = dayOf(e.ts);
         if (!withK.has(d)) D[d] = Object.assign({ date: d }, D[d], { noSymptoms: true });
       });
-      return { f, E, D, opts: base, out: outFor(f, toH) };
+      return { f, E, D: strictDays(D, strict), opts: base, out: outFor(f, toH) };
     }
     // stolica: riedka alebo tvrdá stolica ako „ťažkosti“
     const set = f === 'stool:loose' ? LOOSE : HARD;
@@ -2484,7 +2573,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       const d = dayOf(e.ts);
       if (!hitDays.has(d)) D[d] = Object.assign({ date: d }, D[d], { noSymptoms: true });
     });
-    return { f, E, D, opts: Object.assign({}, base, { fromH: 6, toH: 36 }), out: outFor(f, 36) };
+    return { f, E, D: strictDays(D, true), opts: Object.assign({}, base, { fromH: 6, toH: 36 }), out: outFor(f, 36) };
   }
 
   // výber zamerania nad výsledkami
@@ -3176,14 +3265,17 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     let data;
     try { data = JSON.parse(await file.text()); } catch (ex) { toast('Súbor sa nedá prečítať'); return; }
     if (!data || data.app !== 'dennik-jedla' || !Array.isArray(data.entries)) { toast('Toto nie je záloha denníka'); return; }
-    const valid = data.entries.filter(e => e && e.id && TYPES[e.type] && typeof e.ts === 'number');
-    const dayList = Array.isArray(data.days) ? data.days.filter(d => d && /^\d{4}-\d\d-\d\d$/.test(d.date)) : [];
-    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy.`)) return;
+    const valid = data.entries.map(Clean.entry).filter(Boolean);
+    const dayList = Array.isArray(data.days) ? data.days.map(Clean.day).filter(Boolean) : [];
+    const bad = data.entries.length - valid.length;
+    if (!confirm(`Načítať zálohu s ${valid.length} záznamami?${bad ? `\n(${bad} poškodených sa vynechá)` : ''}\n\nSúčasné záznamy zostanú, rovnaké sa prepíšu verziou zo zálohy.`)) return;
     await DB.putMany('entries', valid);
     if (dayList.length) await DB.putMany('days', dayList);
     if (data.settings && typeof data.settings === 'object') {
       for (const k of ['products', 'customTags', 'intol', 'favorites', 'fromH', 'toH', 'minN', 'findings', 'test', 'recipes', 'recurring', 'reintro', 'history', 'home']) {
-        if (data.settings[k] !== undefined && meta[k] === undefined) await setMeta(k, data.settings[k]);
+        if (data.settings[k] === undefined || meta[k] !== undefined) continue;
+        const v = Clean.setting(k, data.settings[k]);
+        if (v !== undefined) await setMeta(k, v);
       }
     }
     await load();
@@ -3244,7 +3336,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         ${srow('welcome', 'phone', 'food', 'Úvod znova', 'Krátke predstavenie denníka')}
       </div>
       <p class="foot" style="text-align:center">Denník jedla ${APP_VERSION} · funguje aj bez internetu</p>
-      <p class="foot" style="text-align:center">Záznamy ostávajú len v telefóne. Pri skenovaní sa do databázy Open Food Facts pošle iba číslo čiarového kódu.</p>`;
+      <p class="foot" style="text-align:center">Záznamy ostávajú len v telefóne. Pri skenovaní sa do databázy Open Food Facts pošle iba číslo čiarového kódu. Ak zapneš rozpis jedál cez AI, posiela sa jej text jedla, nič iné.</p>`;
   }
 
   function openInfo(kind) {
@@ -3268,7 +3360,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       const list = recurring();
       title = 'Pravidelné záznamy';
       body = grp('', list.length ? '<div class="fav-list">' + list.map(r => `<div class="fav-row"><span>${esc(r.desc)} <span class="tiny">${pad(r.h)}:${pad(r.m)}</span></span>
-          <button type="button" class="btn ghost small" data-act="rec-del" data-id="${r.id}" aria-label="Zrušiť">✕</button></div>`).join('') + '</div>'
+          <button type="button" class="btn ghost small" data-act="rec-del" data-id="${esc(r.id)}" aria-label="Zrušiť">✕</button></div>`).join('') + '</div>'
         : '<p class="small muted" style="margin:0">Pri zápise jedla alebo lieku zapni „Opakovať každý deň“. Napríklad ranná káva alebo večerné probiotiká.</p>');
     } else if (kind === 'rem') {
       title = 'Pripomienky';
@@ -3306,7 +3398,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
           <button type="button" class="btn small primary" data-act="ct-add">Pridať</button></div>
         <p class="tiny" style="margin:8px 0 0">Aplikácia to slovo odteraz hľadá v popise jedla (aj v starších záznamoch) a ráta s ním vo vyhodnotení rovnako ako s ostatnými.</p>
         ${customTags().length ? '<div class="fav-list" style="margin-top:10px">' + customTags().map(c => `<div class="fav-row"><span>${esc(c.label)}</span>
-          <button type="button" class="btn ghost small" data-act="ct-del" data-id="${c.id}" aria-label="Zmazať">✕</button></div>`).join('') + '</div>' : ''}`) +
+          <button type="button" class="btn ghost small" data-act="ct-del" data-id="${esc(c.id)}" aria-label="Zmazať">✕</button></div>`).join('') + '</div>' : ''}`) +
       `<div class="savebar"><button type="button" class="btn primary" data-act="mini-close">Hotovo</button></div>`;
     if (!openSheets.includes('mini-sheet')) openSheet('mini-sheet');
   }
@@ -3340,7 +3432,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
     const steps = [
       `<div class="wl-ico">${ic('food')}</div><h2>Vitaj v Denníku jedla</h2>
         <p>Zapisuješ, čo ješ a kedy ťa trápi brucho. Denník potom sám hľadá, po čom sú ťažkosti častejšie a po čom je pokoj.</p>
-        <p class="muted">Všetko ostáva len v tomto telefóne. Nič sa nikam neposiela.</p>`,
+        <p class="muted">Tvoje záznamy ostávajú len v tomto telefóne. Von ide iba číslo čiarového kódu pri skenovaní a text jedla, ak si sama zapneš rozpis cez AI.</p>`,
       `<div class="wl-ico">${ic('check')}</div><h2>Čo zapisovať</h2>
         <ul class="why wl-list"><li><b>Jedlo a pitie</b> tlačidlom ＋ dole, čo najskôr po jedle.</li>
           <li><b>Ťažkosti</b> hneď, keď prídu. Stačí ťuknúť na číslo 1 až 10 na obrazovke Dnes.</li>
@@ -3797,7 +3889,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         const now = Date.now(), sched = atHour(todayStr(), r.h + r.m / 60);
         const ts = now - sched > 3 * 3600e3 ? sched : now;
         const e = { id: uid(), type: r.type, ts, desc: r.desc, stress: null, mood: null, note: '', created: now, updated: now };
-        if (r.type === 'food') Object.assign(e, { portion: r.portion || null, rushed: false, tags: r.tags || [], noTags: r.noTags || [], amount: '', product: null, place: null, enzyme: false });
+        if (r.type === 'food') Object.assign(e, { portion: r.portion || null, rushed: false, tv: 2, tags: Analysis.manualTags(r).slice(), noTags: r.noTags || [], amount: '', product: null, place: null, enzyme: false });
         await DB.put('entries', e);
         entries.push(e);
         flashId = e.id;
@@ -3985,7 +4077,7 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
         if (!i || i.todayDose < 0) break;
         const now = Date.now(), r = JSON.parse(JSON.stringify(i.r));
         const e = { id: uid(), type: 'food', ts: now, desc: r.what, stress: null, mood: null, note: 'opätovné zavedenie, deň ' + (i.todayDose + 1),
-          created: now, updated: now, portion: RI_DOSES[i.todayDose][0], rushed: false, tags: r.tag ? [r.tag] : [], noTags: [], amount: '', product: null, place: 'doma', enzyme: false };
+          created: now, updated: now, portion: RI_DOSES[i.todayDose][0], rushed: false, tv: 2, tags: r.tag ? [r.tag] : [], noTags: [], amount: '', product: null, place: 'doma', enzyme: false };
         await DB.put('entries', e);
         entries.push(e);
         r.doses[i.todayDose] = { ts: now, id: e.id };
@@ -4197,7 +4289,15 @@ Jeden riadok môže obsahovať viac jedál (napr. „segedín s knedľou“ → 
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (hadController && !reloaded && !openSheets.length) { reloaded = true; location.reload(); }
       });
-      navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW', err));
+      // iPhone nechá appku otvorenú celé dni: po návrate sa najviac raz za hodinu pozrie po novej verzii
+      let checked = Date.now();
+      navigator.serviceWorker.register('sw.js').then(reg => {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible' || Date.now() - checked < 3600e3) return;
+          checked = Date.now();
+          reg.update().catch(() => {});
+        });
+      }).catch(err => console.warn('SW', err));
     }
   }
 
